@@ -29,6 +29,6 @@ jobs:
         run: npm run build:web
 
       - name: Deploy to EAS Hosting
-        run: npx eas-cli@latest deploy --non-interactive --environment production
+        run: npx eas-cli@latest deploy --non-interactive --prod
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
