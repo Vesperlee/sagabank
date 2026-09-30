@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { TransferPayload } from '../lib/banking';
+import type { CriticalAction } from '../lib/agent';
+import { createApprovalController, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
 
 export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline'; color: string; background: string };
 const initialTransactions: Transaction[] = [
@@ -12,6 +14,9 @@ const initialTransactions: Transaction[] = [
 type BankState = {
   balanceCents: number; transactions: Transaction[]; hidden: boolean; setHidden: (value: boolean) => void;
   frozen: boolean; setFrozen: (value: boolean) => void; transfer: (value: TransferPayload) => boolean;
+  pendingAction: PendingAction | null; lastActionResult: ActionResult | null;
+  proposeAction: (action: CriticalAction) => PendingAction | null;
+  approveAction: (id: string) => ActionResult; rejectAction: (id: string) => ActionResult;
 };
 const BankContext = createContext<BankState | null>(null);
 
@@ -22,15 +27,51 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const [transactions, setTransactions] = useState(initialTransactions);
   const [hidden, setHidden] = useState(false);
   const [frozen, setFrozen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
   const transfer = (value: TransferPayload) => {
-    if (!Number.isSafeInteger(value.amountCents) || value.amountCents <= 0 || value.amountCents > balanceRef.current) return false;
-    balanceRef.current -= value.amountCents;
+    const validated = validateTransferPayload(value, balanceRef.current);
+    if (!validated) return false;
+    balanceRef.current -= validated.amountCents;
     setBalance(balanceRef.current);
     const id = ++sequence.current;
-    setTransactions(previous => [{ id: `transfer-${id}`, name: value.recipient, category: value.note || 'Bank transfer', date: 'Just now', cents: -value.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
+    setTransactions(previous => [{ id: `transfer-${id}`, name: validated.recipient, category: validated.note || 'Bank transfer', date: 'Just now', cents: -validated.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
     return true;
   };
-  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer }}>{children}</BankContext.Provider>;
+  const approvals = useRef<ReturnType<typeof createApprovalController> | null>(null);
+  const getApprovals = () => {
+    if (!approvals.current) approvals.current = createApprovalController({ getBalanceCents: () => balanceRef.current, transfer, setFrozen });
+    return approvals.current;
+  };
+  const syncApproval = () => {
+    setPendingAction(approvals.current!.getPending());
+    setLastActionResult(approvals.current!.getLastResult());
+  };
+  const proposeAction = (action: CriticalAction) => {
+    const proposed = getApprovals().propose(action);
+    syncApproval();
+    return proposed;
+  };
+  const approveAction = (id: string) => {
+    const result = getApprovals().approve(id);
+    syncApproval();
+    return result;
+  };
+  const rejectAction = (id: string) => {
+    const result = getApprovals().reject(id);
+    syncApproval();
+    return result;
+  };
+  useEffect(() => {
+    if (!pendingAction) return;
+    const timeout = setTimeout(() => {
+      approvals.current!.expire(pendingAction.id);
+      setPendingAction(approvals.current!.getPending());
+      setLastActionResult(approvals.current!.getLastResult());
+    }, Math.max(0, pendingAction.expiresAt - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [pendingAction]);
+  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction }}>{children}</BankContext.Provider>;
 }
 
 export function useBank() {

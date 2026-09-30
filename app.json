@@ -22,7 +22,12 @@
       "description": "A little clarity. A little control. Your everyday banking demo."
     },
     "plugins": [
-      ["expo-router", { "origin": "https://digibank-vesperlee-luna.expo.app" }],
+      [
+        "expo-router",
+        {
+          "origin": "https://digibank-vesperlee-luna.expo.app"
+        }
+      ],
       "expo-font",
       [
         "expo-splash-screen",
@@ -30,6 +35,14 @@
           "backgroundColor": "#f7f8fa",
           "image": "./assets/splash-icon.png",
           "imageWidth": 160
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow digi to record a voice prompt and turn it into text.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
         }
       ]
     ],

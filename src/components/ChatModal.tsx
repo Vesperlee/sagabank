@@ -14,25 +14,22 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { isAgentAction, type AgentAction } from '../lib/agent';
+import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
+import VoiceInputButton from './VoiceInputButton';
 
 export type ChatModalProps = {
   visible: boolean;
   onClose: () => void;
   balanceCents: number;
-  onOpenTransfer: () => void;
-};
-
-type Message = {
-  id: number;
-  role: 'assistant' | 'user';
-  text: string;
-  transferAction?: boolean;
-  failed?: boolean;
+  frozen: boolean;
+  onAction: (action: AgentAction) => { message: string; approvalId?: string };
 };
 
 type ChatRequest = {
   messages: { role: Message['role']; content: string }[];
   balanceCents: number;
+  frozen: boolean;
 };
 
 type FailedRequest = {
@@ -45,21 +42,15 @@ type FailedRequest = {
 
 const suggestions = [
   'What is my balance?',
-  'How do I transfer?',
-  'Help me save',
+  'Open my cards',
+  'Send S$25 to Alex Tan',
 ];
-
-const welcome: Message = {
-  id: 0,
-  role: 'assistant',
-  text: 'Hi Clara! I’m your digi assistant. A little help with your everyday banking, right here.',
-};
 
 function requestHistory(messages: Message[]): ChatRequest['messages'] {
   let history = messages
     .filter((message) => message.id !== welcome.id && !message.failed)
     .slice(-19)
-    .map((message) => ({ role: message.role, content: message.text }));
+    .map((message) => ({ role: message.role, content: message.outcome ? `${message.text}\n\nApp result: ${message.outcome}` : message.text }));
   if (history[0]?.role === 'assistant') history = history.slice(1);
   while (history.length > 1 && history.reduce((total, message) => total + message.content.length, 0) > 24000) {
     history = history.slice(2);
@@ -71,27 +62,46 @@ export default function ChatModal({
   visible,
   onClose,
   balanceCents,
-  onOpenTransfer,
+  frozen,
+  onAction,
 }: ChatModalProps) {
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
-  const [messages, setMessages] = useState<Message[]>([welcome]);
+  const { messages, setMessages, accessCode, setAccessCode, nextId } = useChat();
   const [draft, setDraft] = useState('');
-  const [accessCode, setAccessCode] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceNeedsAccess, setVoiceNeedsAccess] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
-  const sequence = useRef(1);
   const scrollRef = useRef<ScrollView>(null);
   const sendingRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
-  const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending;
-  const canRetry = !isSending && (!failedRequest?.needsAccessCode || accessCode.trim().length > 0);
+  const activeUserId = useRef<number | null>(null);
+  const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending && !voiceBusy;
+  const canRetry = !isSending && !voiceBusy && (!failedRequest?.needsAccessCode || accessCode.trim().length > 0);
 
   useEffect(() => () => {
     const request = requestRef.current;
     requestRef.current = null;
     request?.abort();
-  }, []);
+    if (activeUserId.current !== null) {
+      const id = activeUserId.current;
+      setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
+    }
+  }, [setMessages]);
+
+  // Dismissing chat revokes a request that has not returned yet, including any action.
+  useEffect(() => {
+    if (visible || !requestRef.current) return;
+    const request = requestRef.current;
+    requestRef.current = null;
+    request.abort();
+    sendingRef.current = false;
+    setIsSending(false);
+    const id = activeUserId.current;
+    activeUserId.current = null;
+    setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
+  }, [visible, setMessages]);
 
   async function requestReply(userId: number, text: string, request: ChatRequest) {
     if (sendingRef.current) return;
@@ -100,6 +110,7 @@ export default function ChatModal({
     setFailedRequest(null);
     const controller = new AbortController();
     requestRef.current = controller;
+    activeUserId.current = userId;
     const timeout = setTimeout(() => controller.abort(), 55000);
     let failure = 'Couldn’t reach the assistant. Check your connection and try again.';
     let needsAccessCode = false;
@@ -126,12 +137,17 @@ export default function ChatModal({
         failure = 'The assistant returned an empty response. Please try again.';
         throw new Error('Invalid chat response');
       }
+      if (data.reply.length > 8000 || ('action' in data && !isAgentAction(data.action))) {
+        failure = 'The assistant returned an unsupported action. Nothing was changed.';
+        throw new Error('Invalid agent action');
+      }
       if (requestRef.current !== controller) return;
+      const result = 'action' in data && isAgentAction(data.action) ? onAction(data.action) : null;
       const reply: Message = {
-        id: sequence.current++,
+        id: nextId(),
         role: 'assistant',
-        text: data.reply.trim(),
-        transferAction: /\b(transfer|transfers|send money|send funds|paynow|payment|payments)\b/i.test(text),
+        text: result?.message ?? data.reply.trim(),
+        approvalId: result?.approvalId,
       };
       setMessages((current) => [
         ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
@@ -146,6 +162,7 @@ export default function ChatModal({
       clearTimeout(timeout);
       if (requestRef.current === controller) {
         requestRef.current = null;
+        activeUserId.current = null;
         sendingRef.current = false;
         setIsSending(false);
       }
@@ -154,12 +171,12 @@ export default function ChatModal({
 
   function sendMessage(value: string) {
     const text = value.trim();
-    if (!text || text.length > 2000 || sendingRef.current) return;
-    const userId = sequence.current++;
+    if (!text || text.length > 2000 || sendingRef.current || voiceBusy) return;
+    const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen });
   }
 
   function retryLastMessage() {
@@ -167,19 +184,29 @@ export default function ChatModal({
     void requestReply(failedRequest.userId, failedRequest.text, {
       ...failedRequest.request,
       balanceCents,
+      frozen,
     });
   }
 
   function startNewChat() {
-    if (sendingRef.current) return;
+    if (sendingRef.current || voiceBusy) return;
     setMessages([welcome]);
     setDraft('');
     setFailedRequest(null);
   }
 
-  function openTransfer() {
+  function closeChat() {
+    const request = requestRef.current;
+    if (request) {
+      requestRef.current = null;
+      request.abort();
+      sendingRef.current = false;
+      setIsSending(false);
+      const id = activeUserId.current;
+      activeUserId.current = null;
+      setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
+    }
     onClose();
-    onOpenTransfer();
   }
 
   return (
@@ -187,13 +214,13 @@ export default function ChatModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={closeChat}
       presentationStyle="overFullScreen"
     >
       <SafeAreaProvider style={styles.overlay}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={closeChat}
           accessible={false}
         />
         <KeyboardAvoidingView
@@ -218,14 +245,14 @@ export default function ChatModal({
                 <Text style={styles.title}>digi assistant</Text>
                 <View style={styles.statusRow}>
                   <View style={styles.statusDot} />
-                  <Text style={styles.statusText}>A little help, whenever you need it</Text>
+                  <Text style={styles.statusText}>Questions · Menus · Actions with your approval</Text>
                 </View>
               </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Start a new chat"
-                accessibilityState={{ disabled: isSending }}
-                disabled={isSending}
+                accessibilityState={{ disabled: isSending || voiceBusy }}
+                disabled={isSending || voiceBusy}
                 onPress={startNewChat}
                 style={({ pressed }) => [styles.newChatButton, isSending && styles.pressed, pressed && styles.pressed]}
               >
@@ -235,7 +262,7 @@ export default function ChatModal({
                 accessibilityRole="button"
                 accessibilityLabel="Close digi assistant"
                 hitSlop={4}
-                onPress={onClose}
+                onPress={closeChat}
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               >
                 <Ionicons name="close" size={23} color="#607078" />
@@ -271,16 +298,7 @@ export default function ChatModal({
                       <Text style={[styles.messageText, message.role === 'user' && styles.userText]}>
                         {message.text}
                       </Text>
-                      {message.transferAction && (
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={openTransfer}
-                          style={({ pressed }) => [styles.transferButton, pressed && styles.pressed]}
-                        >
-                          <Text style={styles.transferText}>Start a transfer</Text>
-                          <Ionicons name="arrow-forward" size={16} color="#e52032" />
-                        </Pressable>
-                      )}
+                      {message.outcome && <Text accessibilityLiveRegion="polite" style={styles.actionOutcome}>{message.outcome}</Text>}
                     </View>
                   </View>
                 </View>
@@ -338,8 +356,8 @@ export default function ChatModal({
                     <Pressable
                       key={suggestion}
                       accessibilityRole="button"
-                      accessibilityState={{ disabled: isSending }}
-                      disabled={isSending}
+                      accessibilityState={{ disabled: isSending || voiceBusy }}
+                      disabled={isSending || voiceBusy}
                       onPress={() => sendMessage(suggestion)}
                       style={({ pressed }) => [styles.suggestion, pressed && styles.suggestionPressed]}
                     >
@@ -384,9 +402,32 @@ export default function ChatModal({
                       : <Ionicons name="arrow-up" size={21} color={canSend ? '#ffffff' : '#9ba3a7'} />}
                   </Pressable>
                 </View>
+                <VoiceInputButton
+                  active={visible}
+                  disabled={isSending}
+                  accessCode={accessCode}
+                  onBusyChange={setVoiceBusy}
+                  onAccessRequired={() => setVoiceNeedsAccess(true)}
+                  onTranscript={text => setDraft(current => current.trim() ? `${current.trimEnd()} ${text}` : text)}
+                />
+                {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
+                {voiceNeedsAccess && <View style={styles.voiceAccess}>
+                  <Text style={styles.accessCodeLabel}>Unlock voice with your demo access code</Text>
+                  <TextInput
+                    value={accessCode}
+                    onChangeText={setAccessCode}
+                    accessibilityLabel="Voice demo access code"
+                    secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off"
+                    placeholder="Code shared by your demo host"
+                    style={styles.accessCodeInput}
+                  />
+                  <Pressable accessibilityRole="button" disabled={!accessCode.trim()} onPress={() => setVoiceNeedsAccess(false)} style={styles.retryButton}>
+                    <Text style={styles.retryText}>Use code, then record again</Text>
+                  </Pressable>
+                </View>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
-                  <Text style={styles.demoNoteText}>Messages and demo balance are sent to OpenAI. AI can make mistakes.</Text>
+                  <Text style={styles.demoNoteText}>Chat, voice recordings and demo account context go to OpenAI. Critical actions need separate approval.</Text>
                 </View>
               </View>
             </SafeAreaView>
@@ -445,13 +486,13 @@ const styles = StyleSheet.create({
   errorPanel: { marginLeft: 35, marginBottom: 22, padding: 14, borderWidth: 1, borderColor: '#f3d3d7', borderRadius: 14, backgroundColor: '#fff3f4' },
   errorText: { color: '#8b3743', fontSize: 12, lineHeight: 18 },
   accessCodeSection: { marginTop: 14 },
+  voiceAccess: { gap: 8, marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#fff3f4' },
   accessCodeLabel: { color: '#42515a', fontSize: 12, fontWeight: '700' },
   accessCodeHint: { color: '#7a858c', fontSize: 11, lineHeight: 17, marginTop: 4, marginBottom: 9 },
   accessCodeInput: { minHeight: 46, borderWidth: 1, borderColor: '#e2e6e9', borderRadius: 10, backgroundColor: '#ffffff', color: '#1c2930', fontSize: 12, paddingHorizontal: 12, paddingVertical: 10 },
   retryButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start', paddingRight: 12, marginBottom: -7 },
   retryText: { color: '#e52032', fontSize: 12, fontWeight: '700' },
-  transferButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 13, marginTop: 11, borderTopWidth: 1, borderTopColor: '#f1e9eb', minHeight: 44 },
-  transferText: { color: '#e52032', fontWeight: '700', fontSize: 12 },
+  actionOutcome: { color: '#278368', fontWeight: '600', fontSize: 12, lineHeight: 19, borderTopWidth: 1, borderTopColor: '#e9edef', marginTop: 12, paddingTop: 12 },
   suggestions: { marginLeft: 35, marginTop: 2 },
   suggestionLabel: { color: '#919ba1', fontSize: 10, marginBottom: 12 },
   suggestion: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, minHeight: 45, borderWidth: 1, borderColor: '#e3e8eb', backgroundColor: '#ffffff', borderRadius: 11, marginBottom: 8 },

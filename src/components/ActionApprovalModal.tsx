@@ -1,0 +1,147 @@
+import React, { useEffect, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useBank } from '../context/BankContext';
+import { formatMoney } from '../lib/banking';
+import type { ActionResult } from '../lib/approval';
+
+/** Mounted by BankApp outside the chat so chat text can never approve an action. */
+export default function ActionApprovalModal({ onClose }: { onClose: () => void }) {
+  const bank = useBank();
+  const { height, width } = useWindowDimensions();
+  // Keep the reviewed snapshot and receipt visible after the request is consumed.
+  const [request] = useState(bank.pendingAction);
+  const [localResult, setLocalResult] = useState<ActionResult | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const result = localResult ?? (bank.lastActionResult?.id === request?.id ? bank.lastActionResult : null);
+  const expired = !!request && now >= request.expiresAt;
+  const canApprove = !!request && !result && !expired && bank.pendingAction?.id === request.id;
+
+  useEffect(() => {
+    if (!request || result) return;
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [request, result]);
+
+  const close = () => {
+    if (request && bank.pendingAction?.id === request.id) bank.rejectAction(request.id);
+    onClose();
+  };
+  const title = result?.status === 'completed' ? 'Action completed'
+    : result?.status === 'rejected' ? 'Request rejected'
+      : result?.status === 'expired' || expired ? 'Approval expired'
+        : result ? 'Action not completed' : 'Awaiting your approval';
+  const secondsLeft = request ? Math.max(0, Math.ceil((request.expiresAt - now) / 1000)) : 0;
+  const transfer = request?.action.type === 'prepare_transfer' ? request.action.transfer : null;
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
+      <SafeAreaProvider style={styles.frame}>
+        <SafeAreaView style={styles.safeArea}>
+          <View style={[styles.overlay, width < 600 && styles.compactOverlay]}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityRole="button" accessibilityLabel="Dismiss approval request" />
+            <View style={[styles.modal, { maxHeight: height * 0.92 }]} accessibilityViewIsModal>
+              <View style={styles.header}>
+                <View style={styles.headerHeading}>
+                  <View style={styles.headerIcon}><Ionicons name="shield-checkmark-outline" size={23} color="#e52032" /></View>
+                  <View style={styles.flex}>
+                    <Text style={styles.eyebrow}>YOUR APPROVAL</Text>
+                    <Text style={styles.headerTitle}>{result ? 'Request status' : 'Review requested action'}</Text>
+                  </View>
+                </View>
+                <Pressable onPress={close} style={styles.close} accessibilityRole="button" accessibilityLabel="Close approval screen"><Ionicons name="close" size={21} color="#778087" /></Pressable>
+              </View>
+              <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                <View style={[styles.status, result?.status === 'completed' && styles.successStatus]}>
+                  <Ionicons name={result?.status === 'completed' ? 'checkmark-circle-outline' : result ? 'information-circle-outline' : 'lock-closed-outline'} size={24} color={result?.status === 'completed' ? '#28886a' : '#a16629'} />
+                  <View style={styles.flex}>
+                    <Text accessibilityLiveRegion="polite" style={styles.statusTitle}>{title}</Text>
+                    <Text style={styles.statusText}>{result?.message ?? (expired ? 'Nothing was changed. Ask the assistant to prepare a new request.' : 'The assistant prepared this request. Review the details and choose whether to allow it.')}</Text>
+                  </View>
+                </View>
+
+                {transfer ? <>
+                  <Text style={styles.amountLabel}>DEMO TRANSFER</Text>
+                  <Text style={styles.amount}>SGD {formatMoney(transfer.amountCents)}</Text>
+                  <View style={styles.details}>
+                    <Detail label="To" value={transfer.recipient} strong />
+                    <Detail label="Recipient account" value={transfer.account} />
+                    <View style={styles.divider} />
+                    <Detail label="From" value="DBS Multiplier" />
+                    <Detail label="Source account" value="•••• 6821" />
+                    <Detail label="Note" value={transfer.note || 'No note'} />
+                    <View style={styles.divider} />
+                    <Detail label="Fee" value="SGD 0.00" />
+                    <Detail label="Total" value={`SGD ${formatMoney(transfer.amountCents)}`} strong />
+                  </View>
+                </> : request?.action.type === 'prepare_card_change' ? <>
+                  <Text style={styles.amountLabel}>DEMO CARD CHANGE</Text>
+                  <Text style={styles.cardTitle}>{request.action.frozen ? 'Freeze card' : 'Unfreeze card'}</Text>
+                  <View style={styles.details}>
+                    <Detail label="Card" value="DBS Visa Debit" strong />
+                    <Detail label="Card number" value="•••• •••• •••• 4281" />
+                    <Detail label="New status" value={request.action.frozen ? 'Frozen' : 'Active'} strong />
+                  </View>
+                </> : <Text style={styles.statusText}>There is no request awaiting your approval.</Text>}
+
+                {request && <Text style={styles.reference}>Reference: {request.id}</Text>}
+                {!result && request && <Text style={styles.expiry}>{expired ? 'This approval has expired.' : `Expires in ${Math.floor(secondsLeft / 60)}:${(secondsLeft % 60).toString().padStart(2, '0')}. Closing this screen rejects the request.`}</Text>}
+                {result || !request ? (
+                  <Pressable onPress={close} accessibilityRole="button" style={styles.primary}><Text style={styles.primaryText}>Done</Text></Pressable>
+                ) : <>
+                  <Pressable disabled={!canApprove} accessibilityRole="button" accessibilityState={{ disabled: !canApprove }} onPress={() => setLocalResult(bank.approveAction(request.id))} style={[styles.primary, !canApprove && styles.disabled]}>
+                    <Ionicons name="checkmark" size={19} color="#ffffff" /><Text style={styles.primaryText}>{transfer ? 'Approve transfer' : 'Approve card change'}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setLocalResult(bank.rejectAction(request.id))} accessibilityRole="button" style={styles.secondary}><Text style={styles.secondaryText}>Reject request</Text></Pressable>
+                </>}
+                <Text style={styles.demoNote}>Demo experience. No real money is moved.</Text>
+              </ScrollView>
+            </View>
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function Detail({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return <View style={styles.detail}><Text style={styles.detailLabel}>{label}</Text><Text style={[styles.detailValue, strong && styles.strong]}>{value}</Text></View>;
+}
+
+const styles = StyleSheet.create({
+  frame: { flex: 1, backgroundColor: 'rgba(15, 25, 33, 0.5)' },
+  safeArea: { flex: 1 },
+  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  compactOverlay: { padding: 14 },
+  modal: { width: '100%', maxWidth: 540, flexShrink: 1, backgroundColor: '#ffffff', borderRadius: 24, overflow: 'hidden', shadowColor: '#14242e', shadowOpacity: 0.17, shadowRadius: 30, elevation: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: 22, borderBottomColor: '#eef0f2', borderBottomWidth: 1 },
+  headerHeading: { flexDirection: 'row', gap: 12, alignItems: 'center', flex: 1 },
+  headerIcon: { height: 43, width: 43, borderRadius: 14, backgroundColor: '#fff0f1', alignItems: 'center', justifyContent: 'center' },
+  flex: { flex: 1 },
+  eyebrow: { color: '#8b9499', fontSize: 9, fontWeight: '700', letterSpacing: 1.5, marginBottom: 5 },
+  headerTitle: { color: '#1c2930', fontSize: 18, fontWeight: '700' },
+  close: { height: 38, width: 38, borderRadius: 19, backgroundColor: '#f5f6f7', alignItems: 'center', justifyContent: 'center' },
+  content: { padding: 24 },
+  status: { flexDirection: 'row', gap: 11, padding: 16, backgroundColor: '#fff7e9', borderRadius: 14, marginBottom: 24 },
+  successStatus: { backgroundColor: '#edf7f1' },
+  statusTitle: { color: '#28343c', fontWeight: '700', fontSize: 15, lineHeight: 21 },
+  statusText: { color: '#6f777d', fontSize: 12, lineHeight: 18, marginTop: 5 },
+  amountLabel: { color: '#7b858d', fontSize: 10, letterSpacing: 1.2, textAlign: 'center', fontWeight: '600' },
+  amount: { color: '#1c2930', fontWeight: '700', fontSize: 32, textAlign: 'center', marginTop: 10, marginBottom: 23, letterSpacing: -0.8 },
+  cardTitle: { color: '#1c2930', fontWeight: '700', fontSize: 26, textAlign: 'center', marginTop: 10, marginBottom: 23 },
+  details: { borderWidth: 1, borderColor: '#e9ecee', borderRadius: 15, padding: 18, gap: 16 },
+  detail: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 },
+  detailLabel: { fontSize: 12, color: '#7b858d', flexShrink: 1 },
+  detailValue: { fontSize: 12, color: '#45515a', textAlign: 'right', flex: 1, lineHeight: 18 },
+  strong: { fontWeight: '700', color: '#26343c' },
+  divider: { height: 1, backgroundColor: '#edf0f2' },
+  reference: { fontSize: 10, color: '#8b9499', marginTop: 16, lineHeight: 16 },
+  expiry: { fontSize: 11, color: '#8d754c', lineHeight: 17, marginTop: 9, marginBottom: 8 },
+  primary: { backgroundColor: '#e52032', minHeight: 51, borderRadius: 12, flexDirection: 'row', gap: 9, alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 18 },
+  primaryText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
+  disabled: { opacity: 0.4 },
+  secondary: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 7 },
+  secondaryText: { color: '#69767f', fontSize: 12, fontWeight: '600' },
+  demoNote: { color: '#90989d', fontSize: 10, textAlign: 'center', marginTop: 17, lineHeight: 16 },
+});

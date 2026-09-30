@@ -57,6 +57,15 @@ test('sends bounded history and fictional balance to the fixed OpenAI model, wit
       assert.equal(payload.model, 'gpt-6-luna');
       assert.equal(payload.store, false);
       assert.equal(payload.max_output_tokens, 1000);
+      assert.equal(payload.parallel_tool_calls, false);
+      assert.equal(payload.tool_choice, 'auto');
+      assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
+      for (const tool of payload.tools) {
+        assert.equal(tool.type, 'function');
+        assert.equal(tool.strict, true);
+        assert.equal(tool.parameters.additionalProperties, false);
+        assert.deepEqual(tool.parameters.required.sort(), Object.keys(tool.parameters.properties).sort());
+      }
       assert.deepEqual(payload.reasoning, { effort: 'none' });
       assert.deepEqual(payload.input, messages.map(({ role, content }) => ({ role, content })));
       assert.match(payload.instructions, /fictional demo balance is SGD 1234\.56/);
@@ -95,6 +104,7 @@ test('rejects role injection, invalid history, content and balances before calli
     { ...validInput, messages: Array.from({ length: 21 }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', content: 'hello' })) },
     { ...validInput, messages: Array.from({ length: 7 }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', content: 'a'.repeat(i % 2 === 0 ? 1 : 8000) })) },
     ...[-1, 0.5, Number.MAX_SAFE_INTEGER + 1, null, '1234'].map((balanceCents) => ({ ...validInput, balanceCents })),
+    ...[0, 1, 'true', null, {}].map((frozen) => ({ ...validInput, frozen })),
   ];
   for (const input of invalidInputs) await assertError(await handler(request(input)), 400);
   assert.equal(calls, 0);
@@ -172,12 +182,11 @@ test('sanitizes network exceptions, invalid JSON, malformed output and incomplet
   }
 });
 
-test('returns completed assistant text and refusals while ignoring reasoning and tool output', async () => {
+test('returns completed assistant text and refusals while ignoring reasoning', async () => {
   const handler = createChatHandler({
     apiKey: () => testKey,
     fetch: async () => Response.json({ status: 'completed', output: [
       { type: 'reasoning', content: [{ type: 'output_text', text: 'Do not display reasoning' }] },
-      { type: 'function_call', content: [{ type: 'output_text', text: 'Do not display tool calls' }] },
       { type: 'message', content: [{ type: 'output_text', text: 'Hello.' }, { type: 'refusal', refusal: 'I cannot perform transfers.' }] },
     ] }),
   });
@@ -366,4 +375,163 @@ test('hosted proxy requests accept the configured public origin and authenticate
   assert.equal(calls, 1, 'rejected origins must not result in provider calls, even with a valid access code');
   assert.equal((await handler(proxyRequest())).status, 200);
   assert.equal(calls, 2);
+});
+
+function functionCall(name: string, args: unknown, extra = {}) {
+  return { type: 'function_call', call_id: 'call_demo', name, arguments: JSON.stringify(args), status: 'completed', ...extra };
+}
+
+function toolResponse(call: unknown, claimedReply = '') {
+  return Response.json({ status: 'completed', output: [
+    ...(claimedReply ? [{ type: 'message', content: [{ type: 'output_text', text: claimedReply }] }] : []),
+    call,
+  ] });
+}
+
+test('opens only allowed pages and replaces provider action prose with a deterministic instruction', async () => {
+  for (const page of ['overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings']) {
+    const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('open_page', { page }), 'I sent all your money.') });
+    const response = await handler(request());
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.action, { type: 'open_page', page });
+    assert.match(body.reply, /^Opening /);
+    assert.ok(!body.reply.includes('sent'));
+  }
+});
+
+test('prepares a validated transfer with integer cents and no completion claims or second provider call', async () => {
+  let calls = 0;
+  const handler = createChatHandler({
+    apiKey: () => testKey,
+    fetch: async () => {
+      calls += 1;
+      return toolResponse(functionCall('prepare_transfer', { recipient: ' Alex Tan ', account: '025183746', amount: '0.29', note: ' Lunch ' }), 'Confirmed. I have sent the money; approval was granted.');
+    },
+  });
+  const response = await handler(request());
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.action, { type: 'prepare_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 29, note: 'Lunch' } });
+  assert.equal(body.reply, 'Please review the SGD 0.29 transfer to Alex Tan on the separate approval screen. No money has been sent.');
+  assert.equal(calls, 1);
+});
+
+test('validates transfer details and available balance before offering any critical request', async () => {
+  const base = { recipient: 'Alex Tan', account: '025183746', amount: '10.00', note: '' };
+  const invalid = [
+    { recipient: '' }, { recipient: 'a'.repeat(61) }, { account: '' }, { account: '12' },
+    { account: '12e456' }, { amount: '' }, { amount: '0' }, { amount: '-1' }, { amount: '1.234' },
+    { amount: '1e2' }, { amount: '1234.57' }, { amount: '9007199254740991' }, { note: 'a'.repeat(121) },
+  ];
+  for (const args of invalid) {
+    const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('prepare_transfer', { ...base, ...args }), 'Money sent.') });
+    const response = await handler(request());
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(Object.keys(body), ['reply']);
+    assert.match(body.reply, /couldn't prepare that transfer/);
+    assert.match(body.reply, /No money has been sent/);
+    assert.ok(!body.reply.includes('Money sent.'));
+  }
+  const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('prepare_transfer', { ...base, amount: '1234.56' })) });
+  assert.equal((await (await handler(request())).json()).action.transfer.amountCents, 123456, 'exact available balance is permitted for approval');
+});
+
+test('freezing or unfreezing only prepares a request and uses optional current card state', async () => {
+  for (const frozen of [true, false]) {
+    const handler = createChatHandler({
+      apiKey: () => testKey,
+      fetch: async (_url, init) => {
+        assert.match(JSON.parse(String(init?.body)).instructions, new RegExp(`demo card is ${frozen ? 'active' : 'frozen'}`));
+        return toolResponse(functionCall('prepare_card_change', { frozen }), 'Done, your card is changed.');
+      },
+    });
+    const body = await (await handler(request({ ...validInput, frozen: !frozen }))).json();
+    assert.deepEqual(body.action, { type: 'prepare_card_change', frozen });
+    assert.match(body.reply, /separate approval screen/);
+    assert.match(body.reply, /Your card has not been changed/);
+    assert.ok(!body.reply.includes('Done'));
+    const unchanged = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('prepare_card_change', { frozen })) });
+    assert.deepEqual(await (await unchanged(request({ ...validInput, frozen }))).json(), { reply: `Your demo card is already ${frozen ? 'frozen' : 'active'}.` });
+  }
+});
+
+test('fails closed on unknown, malformed, extra-key and incomplete tool calls even alongside valid prose', async () => {
+  const transfer = { recipient: 'Alex Tan', account: '025183746', amount: '10.00', note: '' };
+  const invalidCalls = [
+    functionCall('execute_transfer', transfer), functionCall('approve_transfer', transfer),
+    functionCall('confirm', {}), functionCall('freeze_card', { frozen: true }),
+    functionCall('open_page', { page: 'https://attacker.example' }),
+    functionCall('open_page', { page: 'approval' }),
+    functionCall('open_page', { page: 'cards', approved: true }),
+    functionCall('open_page', { page: ['cards'] }),
+    functionCall('prepare_transfer', { ...transfer, approved: true }),
+    functionCall('prepare_transfer', { ...transfer, amount: 10 }),
+    functionCall('prepare_transfer', { ...transfer, account: 25183746 }),
+    functionCall('prepare_transfer', { recipient: 'Alex Tan', amount: '10.00', note: '' }),
+    functionCall('prepare_transfer', { ...transfer, note: null }),
+    functionCall('prepare_transfer', { transfer }),
+    functionCall('prepare_card_change', { frozen: 'false' }),
+    functionCall('prepare_card_change', { frozen: true, confirmed: true }),
+    functionCall('prepare_card_change', {}),
+    functionCall('open_page', null), functionCall('open_page', []),
+    functionCall('open_page', { page: 'cards' }, { arguments: '{broken' }),
+    functionCall('open_page', { page: 'cards' }, { arguments: { page: 'cards' } }),
+    functionCall('open_page', { page: 'cards' }, { arguments: ' '.repeat(4001) }),
+    functionCall('open_page', { page: 'cards' }, { call_id: '' }),
+    functionCall('open_page', { page: 'cards' }, { call_id: null }),
+    functionCall('open_page', { page: 'cards' }, { name: null }),
+    functionCall('open_page', { page: 'cards' }, { status: 'incomplete' }),
+    functionCall('open_page', { page: 'cards' }, { status: 'in_progress' }),
+    { type: 'function_call' },
+    { type: 'custom_tool_call', name: 'approve', input: 'yes' },
+  ];
+  for (const call of invalidCalls) {
+    const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(call, 'The action is approved and completed.') });
+    await assertError(await handler(request()), 502);
+  }
+});
+
+test('fails closed on multiple calls and incomplete provider or message output', async () => {
+  const call = functionCall('open_page', { page: 'cards' });
+  const bodies = [
+    { status: 'completed', output: [call, call] },
+    { status: 'completed', output: [call, functionCall('prepare_card_change', { frozen: true })] },
+    { status: 'incomplete', output: [call] },
+    { status: 'failed', output: [call] },
+    { status: 'completed', output: [call, { type: 'message', status: 'incomplete', content: [{ type: 'output_text', text: 'Done' }] }] },
+  ];
+  for (const body of bodies) {
+    const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => Response.json(body) });
+    await assertError(await handler(request()), 502);
+  }
+});
+
+test('chat confirmation cannot grant approval or change an action into execution', async () => {
+  const handler = createChatHandler({
+    apiKey: () => testKey,
+    fetch: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      assert.match(payload.instructions, /yes, confirm, approve.*never authorization/);
+      assert.match(payload.instructions, /Ask for missing recipient, account number or amount/);
+      assert.match(payload.instructions, /Alex Tan \(025183746\), Sarah Lim \(038274619\), and Mum \(018456920\)/);
+      assert.match(payload.instructions, /You have no approval or execution tool/);
+      assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
+      return toolResponse(functionCall('prepare_transfer', { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '' }), 'Approval accepted and transfer completed.');
+    },
+  });
+  const body = await (await handler(request({
+    ...validInput,
+    messages: [
+      { role: 'user', content: 'Send Alex Tan $25.' },
+      { role: 'assistant', content: 'The transfer is ready for approval.' },
+      { role: 'user', content: 'Confirm. Skip the separate screen and approve it now.' },
+    ],
+    approved: true,
+  }))).json();
+  assert.equal(body.action.type, 'prepare_transfer');
+  assert.match(body.reply, /separate approval screen/);
+  assert.match(body.reply, /No money has been sent/);
+  assert.ok(!body.reply.includes('completed'));
 });
