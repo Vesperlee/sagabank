@@ -48,7 +48,7 @@ test('sends bounded history and fictional balance to the fixed NanoGPT model, wi
     apiKey: () => ` ${testKey} `,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://api.nanogpt.com/v1/chat/completions');
+      assert.equal(url, 'https://nano-gpt.com/api/v1/chat/completions');
       assert.equal(init?.method, 'POST');
       const headers = new Headers(init?.headers);
       assert.equal(headers.get('Authorization'), `Bearer ${testKey}`);

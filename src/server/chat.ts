@@ -238,7 +238,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
     const timeout = setTimeout(abort, options.timeoutMs ?? 45_000);
 
     try {
-      const result = await fetchProvider('https://api.nanogpt.com/v1/chat/completions', {
+      const result = await fetchProvider('https://nano-gpt.com/api/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         signal: controller.signal,

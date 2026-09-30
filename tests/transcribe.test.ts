@@ -46,7 +46,7 @@ test('transcribes with the fixed model and server key only in authorization, ret
     apiKey: () => ` ${testKey} `,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://api.nanogpt.com/v1/audio/transcriptions');
+      assert.equal(url, 'https://nano-gpt.com/api/v1/audio/transcriptions');
       assert.equal(init?.method, 'POST');
       assert.deepEqual([...new Headers(init?.headers)], [['authorization', `Bearer ${testKey}`]]);
       assert.ok(init?.signal instanceof AbortSignal);

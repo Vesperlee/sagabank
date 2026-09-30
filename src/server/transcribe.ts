@@ -116,7 +116,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       const upload = new FormData();
       upload.set('file', file, `recording.${extension}`);
       upload.set('model', MODEL);
-      const result = await fetchProvider('https://api.nanogpt.com/v1/audio/transcriptions', {
+      const result = await fetchProvider('https://nano-gpt.com/api/v1/audio/transcriptions', {
         method: 'POST',
         // The runtime supplies the multipart boundary. Neither the key nor demo access code enters the body.
         headers: { Authorization: `Bearer ${key}` },
