@@ -14,7 +14,7 @@ type HandlerOptions = {
 };
 
 const MAX_BODY_BYTES = 105_000;
-const MODEL = 'gpt-4o';
+const MODEL = 'z-ai/glm-5.3:thinking';
 
 // None of these tools can approve or execute a critical operation. They only describe local UI work.
 const AGENT_TOOLS = [
@@ -192,7 +192,7 @@ function getReply(response: unknown, input: ChatInput): ChatReply | null {
 export function createChatHandler(options: HandlerOptions = {}) {
   const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
-  const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY ?? process.env.OPENAI_API_KEY);
+  const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY);
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
   let windowStart = now();
   let requests = 0;
@@ -238,7 +238,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
     const timeout = setTimeout(abort, options.timeoutMs ?? 45_000);
 
     try {
-      const result = await fetchProvider('https://api.openai.com/v1/chat/completions', {
+      const result = await fetchProvider('https://api.nanogpt.com/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -271,9 +271,9 @@ export function createChatHandler(options: HandlerOptions = {}) {
       });
       if (!result.ok) {
         // Never return provider error bodies, which can include credential fragments.
-        if (result.status === 401) return json({ error: 'The API key was rejected. Update the server key and try again.' }, 503);
-        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to the chat model. Check model access with your provider.' }, 503);
-        if (result.status === 429) return json({ error: 'Usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
+        if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
+        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to GLM 5.3 (Thinking). Check model access with your provider.' }, 503);
+        if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }
       const reply = getReply(await result.json(), input);
