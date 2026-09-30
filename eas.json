@@ -13,9 +13,7 @@
       "ios": {
         "image": "latest"
       }
-    }
-  },
-  "deploy": {
+    },
     "production": {
       "environment": "production"
     }

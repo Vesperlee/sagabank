@@ -26,6 +26,6 @@ jobs:
         run: npm run typecheck
 
       - name: Deploy to EAS Hosting
-        run: npx eas-cli@latest deploy --non-interactive
+        run: npx eas-cli@latest deploy --non-interactive --environment production
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
