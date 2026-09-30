@@ -207,11 +207,12 @@ export function createChatHandler(options: HandlerOptions = {}) {
     if (request.method !== 'POST') return json({ error: 'Use POST to send a chat message.' }, 405, { Allow: 'POST' });
     const url = new URL(request.url);
     const origin = request.headers.get('origin');
-    // Hosted requests may use an internal proxy URL; accept the configured public origin,
-    // or derive it from the Host header (EAS Hosting terminates TLS, so public traffic is HTTPS).
+    // Accept the configured public origin, any *.expo.app subdomain (EAS Hosting preview + production URLs),
+    // or the request's own Host header. If APP_ORIGIN is set, it takes priority and foreign origins are rejected.
     const host = request.headers.get('host');
     const allowedOrigin = appOrigin()?.trim() || (host ? `https://${host}` : url.origin);
-    if (origin && origin !== allowedOrigin) return json({ error: 'Please use chat from the banking app.' }, 403);
+    const isExpoApp = origin ? /https:\/\/[a-z0-9-]+\.expo\.app$/.test(origin) : false;
+    if (origin && origin !== allowedOrigin && !isExpoApp) return json({ error: 'Please use chat from the banking app.' }, 403);
     const expectedCode = accessCode()?.trim();
     const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (!expectedCode && !localDevelopment) {

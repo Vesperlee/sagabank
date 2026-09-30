@@ -80,7 +80,8 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     const origin = request.headers.get('origin');
     const host = request.headers.get('host');
     const allowedOrigin = appOrigin()?.trim() || (host ? `https://${host}` : url.origin);
-    if (origin && origin !== allowedOrigin) return json({ error: 'Please record from the banking app.' }, 403);
+    const isExpoApp = origin ? /https:\/\/[a-z0-9-]+\.expo\.app$/.test(origin) : false;
+    if (origin && origin !== allowedOrigin && !isExpoApp) return json({ error: 'Please record from the banking app.' }, 403);
     const expectedCode = accessCode()?.trim();
     const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (!expectedCode && !localDevelopment) return json({ error: 'Voice input is awaiting its demo access configuration.' }, 503);
