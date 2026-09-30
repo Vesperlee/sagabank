@@ -208,8 +208,9 @@ export function createChatHandler(options: HandlerOptions = {}) {
     const url = new URL(request.url);
     const origin = request.headers.get('origin');
     // Hosted requests may use an internal proxy URL; accept the configured public origin,
-    // or fall back to the Host header (the public domain the browser requested).
-    const allowedOrigin = appOrigin()?.trim() || (request.headers.get('host') ? `${url.protocol}//${request.headers.get('host')}` : url.origin);
+    // or derive it from the Host header (EAS Hosting terminates TLS, so public traffic is HTTPS).
+    const host = request.headers.get('host');
+    const allowedOrigin = appOrigin()?.trim() || (host ? `https://${host}` : url.origin);
     if (origin && origin !== allowedOrigin) return json({ error: 'Please use chat from the banking app.' }, 403);
     const expectedCode = accessCode()?.trim();
     const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
