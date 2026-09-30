@@ -50,14 +50,14 @@ test('transcribes with the fixed model and server key only in authorization, ret
     accessCode: () => testAccess,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
+      assert.equal(url, 'https://api.nanogpt.com/v1/audio/transcriptions');
       assert.equal(init?.method, 'POST');
       assert.deepEqual([...new Headers(init?.headers)], [['authorization', `Bearer ${testKey}`]]);
       assert.ok(init?.signal instanceof AbortSignal);
       assert.ok(init?.body instanceof FormData);
       const upload = init.body;
       assert.deepEqual([...upload.keys()], ['file', 'model']);
-      assert.equal(upload.get('model'), 'gpt-transcribe');
+      assert.equal(upload.get('model'), 'whisper-1');
       const file = upload.get('file');
       assert.ok(file && typeof file !== 'string');
       assert.equal(file.name, 'recording.webm');

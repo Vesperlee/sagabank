@@ -34,14 +34,14 @@ foreach ($tool in @($signer, $aapt, (Join-Path $JavaHome 'bin/java.exe'))) {
 
 # Read secret values privately. Never echo values or pass them to native commands.
 $secretValues = @{}
-foreach ($secretName in @('OPENAI_API_KEY', 'DEMO_ACCESS_CODE')) {
+foreach ($secretName in @('NANOGPT_API_KEY', 'DEMO_ACCESS_CODE')) {
     $value = [Environment]::GetEnvironmentVariable($secretName, 'Process')
     if (-not [string]::IsNullOrWhiteSpace($value)) { $secretValues[$secretName] = $value }
 }
 foreach ($envFile in $SecretEnvPath) {
     if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { continue }
     foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $envFile).ProviderPath)) {
-        if ($line -match '^\s*(?:export\s+)?(OPENAI_API_KEY|DEMO_ACCESS_CODE)\s*=\s*(.*?)\s*$') {
+        if ($line -match '^\s*(?:export\s+)?(NANOGPT_API_KEY|DEMO_ACCESS_CODE)\s*=\s*(.*?)\s*$') {
             $name = $Matches[1]
             $value = $Matches[2]
             if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) {
@@ -58,7 +58,7 @@ if (-not [string]::IsNullOrWhiteSpace($DemoAccessCodeFile)) {
     elseif ($codeLines.Length -ge 3) { $secretValues['DEMO_ACCESS_CODE'] = $codeLines[2].Trim() }
     else { throw 'The demo access-code file must contain one line or the generated installation note.' }
 }
-foreach ($name in @('OPENAI_API_KEY', 'DEMO_ACCESS_CODE')) {
+foreach ($name in @('NANOGPT_API_KEY', 'DEMO_ACCESS_CODE')) {
     if (-not $secretValues.ContainsKey($name) -or $secretValues[$name].Length -lt 5) {
         throw "A local $name value is needed to verify its absence. Supply its environment file with -SecretEnvPath; never pass the secret itself on the command line."
     }
@@ -179,7 +179,7 @@ foreach ($abi in $RequiredAbis) {
     Architectures = (($abis | Sort-Object) -join ', ')
     BackendOrigin = $ExpectedOrigin
     StandaloneBundle = 'Present'
-    ExactLocalSecrets = 'Absent (OPENAI_API_KEY and DEMO_ACCESS_CODE, UTF-8 and UTF-16LE)'
+    ExactLocalSecrets = 'Absent (NANOGPT_API_KEY and DEMO_ACCESS_CODE, UTF-8 and UTF-16LE)'
     UncompressedEntriesScanned = $entriesScanned
     SHA256 = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
     Bytes = (Get-Item -LiteralPath $apk).Length

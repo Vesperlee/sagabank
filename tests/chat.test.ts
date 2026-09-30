@@ -22,7 +22,7 @@ function request(input: unknown = validInput, init: RequestInit = {}) {
 }
 
 function completedReply(text = 'Your fictional demo balance is SGD 1234.56.') {
-  return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
+  return Response.json({ choices: [{ message: { role: 'assistant', content: text } }] });
 }
 
 async function assertError(response: Response, status: number, forbidden = testKey) {
@@ -37,7 +37,7 @@ async function assertError(response: Response, status: number, forbidden = testK
   return body.error as string;
 }
 
-test('sends bounded history and fictional balance to the fixed OpenAI model, with the secret only in authorization', async () => {
+test('sends bounded history and fictional balance to the fixed NanoGPT model, with the secret only in authorization', async () => {
   let calls = 0;
   const messages = [
     { role: 'user', content: 'What is my balance?', injected: 'discard this field' },
@@ -48,15 +48,14 @@ test('sends bounded history and fictional balance to the fixed OpenAI model, wit
     apiKey: () => ` ${testKey} `,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://api.openai.com/v1/responses');
+      assert.equal(url, 'https://api.nanogpt.com/v1/chat/completions');
       assert.equal(init?.method, 'POST');
       const headers = new Headers(init?.headers);
       assert.equal(headers.get('Authorization'), `Bearer ${testKey}`);
       assert.equal(headers.get('Content-Type'), 'application/json');
       const payload = JSON.parse(String(init?.body));
-      assert.equal(payload.model, 'gpt-6-luna');
-      assert.equal(payload.store, false);
-      assert.equal(payload.max_output_tokens, 1000);
+      assert.equal(payload.model, 'glm-5.3-thinking');
+      assert.equal(payload.max_tokens, 1000);
       assert.equal(payload.parallel_tool_calls, false);
       assert.equal(payload.tool_choice, 'auto');
       assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
@@ -66,11 +65,13 @@ test('sends bounded history and fictional balance to the fixed OpenAI model, wit
         assert.equal(tool.parameters.additionalProperties, false);
         assert.deepEqual(tool.parameters.required.sort(), Object.keys(tool.parameters.properties).sort());
       }
-      assert.deepEqual(payload.reasoning, { effort: 'none' });
-      assert.deepEqual(payload.input, messages.map(({ role, content }) => ({ role, content })));
-      assert.match(payload.instructions, /fictional demo balance is SGD 1234\.56/);
-      assert.match(payload.instructions, /cannot access real accounts, execute transfers/);
-      assert.match(payload.instructions, /Never request passwords, PINs, OTPs/);
+      assert.deepEqual(payload.input, undefined);
+      const sys = payload.messages[0];
+      assert.equal(sys.role, 'system');
+      assert.match(sys.content, /fictional demo balance is SGD 1234\.56/);
+      assert.match(sys.content, /cannot access real accounts, execute transfers/);
+      assert.match(sys.content, /Never request passwords, PINs, OTPs/);
+      assert.deepEqual(payload.messages.slice(1), messages.map(({ role, content }) => ({ role, content })));
       assert.ok(!JSON.stringify(payload).includes(testKey));
       assert.ok(!JSON.stringify(payload).includes('attacker-selected-model'));
       assert.ok(init?.signal instanceof AbortSignal);
@@ -85,7 +86,7 @@ test('sends bounded history and fictional balance to the fixed OpenAI model, wit
   assert.deepEqual(await response.json(), { reply: 'Your fictional demo balance is SGD 1234.56.' });
 });
 
-test('rejects role injection, invalid history, content and balances before calling OpenAI', async () => {
+test('rejects role injection, invalid history, content and balances before calling NanoGPT', async () => {
   let calls = 0;
   const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => { calls += 1; return completedReply(); } });
   const invalidInputs: unknown[] = [
@@ -142,7 +143,7 @@ test('rejects malformed JSON, oversized bodies, wrong methods, content types and
   assert.equal(calls, 0);
 });
 
-test('reports a missing server key without calling OpenAI', async () => {
+test('reports a missing server key without calling NanoGPT', async () => {
   let calls = 0;
   for (const key of [undefined, ' \n ']) {
     const handler = createChatHandler({ apiKey: () => key, fetch: async () => { calls += 1; return completedReply(); } });
@@ -166,13 +167,15 @@ test('sanitizes network exceptions, invalid JSON, malformed output and incomplet
     async () => { throw new Error(`Private connection error: ${testKey}`); },
     async () => new Response(`invalid JSON ${testKey}`),
     ...[
-      null, {}, { status: 'completed', output: null },
-      { status: 'completed', output: [null] },
-      { status: 'completed', output: [{ type: 'message', content: [null] }] },
-      { status: 'incomplete', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Partial answer' }] }] },
-      { status: 'failed', error: { message: testKey } },
-      { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '   ' }] }] },
-      { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 123 }] }] },
+      null, {}, { choices: null },
+      { choices: [] },
+      { choices: [{ message: null }] },
+      { choices: [{ message: {} }] },
+      { choices: [{ message: { role: 'user', content: 'wrong role' } }] },
+      { choices: [{ message: { role: 'assistant', content: '   ' } }] },
+      { choices: [{ message: { role: 'assistant', content: 123 } }] },
+      { choices: [{ message: { role: 'assistant' }, finish_reason: 'length' }] },
+      { choices: [{ message: { role: 'assistant', content: null }, tool_calls: 'not-an-array' }] },
     ].map((body) => async () => Response.json(body)),
     async () => completedReply('a'.repeat(8001)),
   ];
@@ -182,17 +185,16 @@ test('sanitizes network exceptions, invalid JSON, malformed output and incomplet
   }
 });
 
-test('returns completed assistant text and refusals while ignoring reasoning', async () => {
+test('returns completed assistant text', async () => {
   const handler = createChatHandler({
     apiKey: () => testKey,
-    fetch: async () => Response.json({ status: 'completed', output: [
-      { type: 'reasoning', content: [{ type: 'output_text', text: 'Do not display reasoning' }] },
-      { type: 'message', content: [{ type: 'output_text', text: 'Hello.' }, { type: 'refusal', refusal: 'I cannot perform transfers.' }] },
-    ] }),
+    fetch: async () => Response.json({
+      choices: [{ message: { role: 'assistant', content: 'Hello.' } }],
+    }),
   });
   const response = await handler(request());
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { reply: 'Hello.\nI cannot perform transfers.' });
+  assert.deepEqual(await response.json(), { reply: 'Hello.' });
 });
 
 test('aborts a timed-out provider request and releases its active slot', async () => {
@@ -295,7 +297,7 @@ test('hosted chat fails closed when its demo access code is missing or too short
   assert.equal(calls, 0);
 });
 
-test('configured chat rejects missing, wrong and oversized access codes before calling OpenAI', async () => {
+test('configured chat rejects missing, wrong and oversized access codes before calling NanoGPT', async () => {
   const accessCode = 'test-only-demo-access-code';
   let calls = 0;
   const handler = createChatHandler({
@@ -312,7 +314,7 @@ test('configured chat rejects missing, wrong and oversized access codes before c
   assert.equal(calls, 0);
 });
 
-test('a valid hosted access code permits chat but is never forwarded to OpenAI', async () => {
+test('a valid hosted access code permits chat but is never forwarded to NanoGPT', async () => {
   const accessCode = 'test-only-demo-access-code';
   let calls = 0;
   const handler = createChatHandler({
@@ -321,7 +323,7 @@ test('a valid hosted access code permits chat but is never forwarded to OpenAI',
     allowLocalWithoutAccessCode: false,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://api.openai.com/v1/responses');
+      assert.equal(url, 'https://api.nanogpt.com/v1/chat/completions');
       const headers = new Headers(init?.headers);
       assert.deepEqual([...headers.keys()].sort(), ['authorization', 'content-type']);
       assert.equal(headers.get('Authorization'), `Bearer ${testKey}`);
@@ -378,14 +380,18 @@ test('hosted proxy requests accept the configured public origin and authenticate
 });
 
 function functionCall(name: string, args: unknown, extra = {}) {
-  return { type: 'function_call', call_id: 'call_demo', name, arguments: JSON.stringify(args), status: 'completed', ...extra };
+  return { id: 'call_demo', type: 'function', function: { name, arguments: JSON.stringify(args) }, ...extra };
 }
 
 function toolResponse(call: unknown, claimedReply = '') {
-  return Response.json({ status: 'completed', output: [
-    ...(claimedReply ? [{ type: 'message', content: [{ type: 'output_text', text: claimedReply }] }] : []),
-    call,
-  ] });
+  return Response.json({ choices: [{
+    message: {
+      role: 'assistant',
+      ...(claimedReply ? { content: claimedReply } : { content: null }),
+      tool_calls: [call],
+    },
+    finish_reason: 'tool_calls',
+  }] });
 }
 
 test('opens only allowed pages and replaces provider action prose with a deterministic instruction', async () => {
@@ -443,7 +449,9 @@ test('freezing or unfreezing only prepares a request and uses optional current c
     const handler = createChatHandler({
       apiKey: () => testKey,
       fetch: async (_url, init) => {
-        assert.match(JSON.parse(String(init?.body)).instructions, new RegExp(`demo card is ${frozen ? 'active' : 'frozen'}`));
+        const payload = JSON.parse(String(init?.body));
+        const systemContent = payload.messages[0].content;
+        assert.match(systemContent, new RegExp(`demo card is ${frozen ? 'active' : 'frozen'}`));
         return toolResponse(functionCall('prepare_card_change', { frozen }), 'Done, your card is changed.');
       },
     });
@@ -476,16 +484,15 @@ test('fails closed on unknown, malformed, extra-key and incomplete tool calls ev
     functionCall('prepare_card_change', { frozen: true, confirmed: true }),
     functionCall('prepare_card_change', {}),
     functionCall('open_page', null), functionCall('open_page', []),
-    functionCall('open_page', { page: 'cards' }, { arguments: '{broken' }),
-    functionCall('open_page', { page: 'cards' }, { arguments: { page: 'cards' } }),
-    functionCall('open_page', { page: 'cards' }, { arguments: ' '.repeat(4001) }),
-    functionCall('open_page', { page: 'cards' }, { call_id: '' }),
-    functionCall('open_page', { page: 'cards' }, { call_id: null }),
-    functionCall('open_page', { page: 'cards' }, { name: null }),
-    functionCall('open_page', { page: 'cards' }, { status: 'incomplete' }),
-    functionCall('open_page', { page: 'cards' }, { status: 'in_progress' }),
-    { type: 'function_call' },
-    { type: 'custom_tool_call', name: 'approve', input: 'yes' },
+    functionCall('open_page', { page: 'cards' }, { function: { name: 'open_page', arguments: '{broken' } }),
+    functionCall('open_page', { page: 'cards' }, { function: { name: 'open_page', arguments: { page: 'cards' } } }),
+    functionCall('open_page', { page: 'cards' }, { function: { name: 'open_page', arguments: ' '.repeat(4001) } }),
+    functionCall('open_page', { page: 'cards' }, { id: '' }),
+    functionCall('open_page', { page: 'cards' }, { id: null }),
+    functionCall('open_page', { page: 'cards' }, { function: { name: null, arguments: '{}' } }),
+    functionCall('open_page', { page: 'cards' }, { function: undefined }),
+    { type: 'function' },
+    { type: 'custom_tool_call', function: { name: 'approve', input: 'yes' } },
   ];
   for (const call of invalidCalls) {
     const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(call, 'The action is approved and completed.') });
@@ -496,11 +503,11 @@ test('fails closed on unknown, malformed, extra-key and incomplete tool calls ev
 test('fails closed on multiple calls and incomplete provider or message output', async () => {
   const call = functionCall('open_page', { page: 'cards' });
   const bodies = [
-    { status: 'completed', output: [call, call] },
-    { status: 'completed', output: [call, functionCall('prepare_card_change', { frozen: true })] },
-    { status: 'incomplete', output: [call] },
-    { status: 'failed', output: [call] },
-    { status: 'completed', output: [call, { type: 'message', status: 'incomplete', content: [{ type: 'output_text', text: 'Done' }] }] },
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [call, call] } }] },
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [call, functionCall('prepare_card_change', { frozen: true })] } }] },
+    { choices: [] },
+    { choices: [{ message: { role: 'assistant' } }] },
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [call, { type: 'function', function: { name: 'open_page', arguments: '{}' } }] } }] },
   ];
   for (const body of bodies) {
     const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => Response.json(body) });
@@ -513,10 +520,11 @@ test('chat confirmation cannot grant approval or change an action into execution
     apiKey: () => testKey,
     fetch: async (_url, init) => {
       const payload = JSON.parse(String(init?.body));
-      assert.match(payload.instructions, /yes, confirm, approve.*never authorization/);
-      assert.match(payload.instructions, /Ask for missing recipient, account number or amount/);
-      assert.match(payload.instructions, /Alex Tan \(025183746\), Sarah Lim \(038274619\), and Mum \(018456920\)/);
-      assert.match(payload.instructions, /You have no approval or execution tool/);
+      const systemContent = payload.messages[0].content;
+      assert.match(systemContent, /yes, confirm, approve.*never authorization/);
+      assert.match(systemContent, /Ask for missing recipient, account number or amount/);
+      assert.match(systemContent, /Alex Tan \(025183746\), Sarah Lim \(038274619\), and Mum \(018456920\)/);
+      assert.match(systemContent, /You have no approval or execution tool/);
       assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
       return toolResponse(functionCall('prepare_transfer', { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '' }), 'Approval accepted and transfer completed.');
     },

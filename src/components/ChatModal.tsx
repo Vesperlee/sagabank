@@ -427,7 +427,7 @@ export default function ChatModal({
                 </View>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
-                  <Text style={styles.demoNoteText}>Chat, voice recordings and demo account context go to OpenAI. Critical actions need separate approval.</Text>
+                  <Text style={styles.demoNoteText}>Chat, voice recordings and demo account context go to NanoGPT. Critical actions need separate approval.</Text>
                 </View>
               </View>
             </SafeAreaView>
