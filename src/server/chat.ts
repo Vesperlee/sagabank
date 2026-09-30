@@ -207,8 +207,10 @@ export function createChatHandler(options: HandlerOptions = {}) {
     if (request.method !== 'POST') return json({ error: 'Use POST to send a chat message.' }, 405, { Allow: 'POST' });
     const url = new URL(request.url);
     const origin = request.headers.get('origin');
-    // Hosted requests may use an internal proxy URL; accept only our configured public origin.
-    if (origin && origin !== (appOrigin()?.trim() || url.origin)) return json({ error: 'Please use chat from the banking app.' }, 403);
+    // Hosted requests may use an internal proxy URL; accept the configured public origin,
+    // or fall back to the Host header (the public domain the browser requested).
+    const allowedOrigin = appOrigin()?.trim() || (request.headers.get('host') ? `${url.protocol}//${request.headers.get('host')}` : url.origin);
+    if (origin && origin !== allowedOrigin) return json({ error: 'Please use chat from the banking app.' }, 403);
     const expectedCode = accessCode()?.trim();
     const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (!expectedCode && !localDevelopment) {

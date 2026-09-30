@@ -78,7 +78,8 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     if (request.method !== 'POST') return json({ error: 'Use POST to transcribe a recording.' }, 405, { Allow: 'POST' });
     const url = new URL(request.url);
     const origin = request.headers.get('origin');
-    if (origin && origin !== (appOrigin()?.trim() || url.origin)) return json({ error: 'Please record from the banking app.' }, 403);
+    const allowedOrigin = appOrigin()?.trim() || (request.headers.get('host') ? `${url.protocol}//${request.headers.get('host')}` : url.origin);
+    if (origin && origin !== allowedOrigin) return json({ error: 'Please record from the banking app.' }, 403);
     const expectedCode = accessCode()?.trim();
     const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (!expectedCode && !localDevelopment) return json({ error: 'Voice input is awaiting its demo access configuration.' }, 503);
