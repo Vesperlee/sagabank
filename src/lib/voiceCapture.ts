@@ -3,16 +3,14 @@ export type VoiceState = { phase: VoicePhase; seconds: number; error: string };
 export const INITIAL_VOICE_STATE: VoiceState = { phase: 'idle', seconds: 0, error: '' };
 
 export class VoiceInputError extends Error {
-  constructor(message: string, readonly needsAccessCode = false) { super(message); }
+  constructor(message: string) { super(message); }
 }
 
 type VoiceOptions = {
   active: boolean;
   disabled: boolean;
-  accessCode: string;
   onTranscript: (text: string) => void;
   onBusyChange?: (busy: boolean) => void;
-  onAccessRequired?: () => void;
 };
 
 type VoiceDependencies = {
@@ -23,7 +21,7 @@ type VoiceDependencies = {
   stop: () => Promise<void>;
   getUri: () => string | null;
   discard: (uri: string | null) => void;
-  transcribe: (uri: string, accessCode: string, signal: AbortSignal) => Promise<string>;
+  transcribe: (uri: string, signal: AbortSignal) => Promise<string>;
   onState: (state: VoiceState) => void;
   now?: () => number;
   schedule?: (callback: () => void, delay: number) => () => void;
@@ -35,7 +33,7 @@ export function createVoiceCapture(dependencies: VoiceDependencies) {
   const now = dependencies.now ?? Date.now;
   const schedule = dependencies.schedule ?? ((callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); });
   const every = dependencies.every ?? ((callback, delay) => { const timer = setInterval(callback, delay); return () => clearInterval(timer); });
-  let options: VoiceOptions = { active: false, disabled: false, accessCode: '', onTranscript: () => {} };
+  let options: VoiceOptions = { active: false, disabled: false, onTranscript: () => {} };
   let state = INITIAL_VOICE_STATE;
   let disposed = false;
   let generation = 0;
@@ -57,14 +55,12 @@ export function createVoiceCapture(dependencies: VoiceDependencies) {
     try { await dependencies.setRecordingMode(false); } catch { /* Recorder cleanup still proceeds. */ }
   };
   const finishError = (error: unknown, fallback: string) => {
-    if (error instanceof VoiceInputError && error.needsAccessCode) options.onAccessRequired?.();
     publish({ phase: 'idle', seconds: 0, error: error instanceof VoiceInputError ? error.message : fallback });
   };
 
   const finish = (): Promise<void> => {
     if (state.phase !== 'recording') return job;
     const ticket = generation;
-    const accessCode = options.accessCode;
     clearTimers();
     publish({ ...state, phase: 'transcribing', error: '' });
     const controller = new AbortController();
@@ -79,7 +75,7 @@ export function createVoiceCapture(dependencies: VoiceDependencies) {
         if (!current(ticket)) return;
         const uri = dependencies.getUri();
         if (!uri) throw new VoiceInputError('No recording was captured. Please try again.');
-        const text = (await dependencies.transcribe(uri, accessCode, controller.signal)).trim();
+        const text = (await dependencies.transcribe(uri, controller.signal)).trim();
         if (!current(ticket)) return;
         if (!text) throw new VoiceInputError('No speech was detected. Please try again.');
         if (text.length > 2000) throw new VoiceInputError('That recording is too long for one message. Please record a shorter message.');

@@ -20,8 +20,6 @@ export const welcome: ChatMessage = {
 type ChatState = {
   messages: ChatMessage[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  accessCode: string;
-  setAccessCode: (value: string) => void;
   nextId: () => number;
 };
 
@@ -30,7 +28,6 @@ const ChatContext = createContext<ChatState | null>(null);
 /** Keep the conversation when an agent action navigates to another screen. */
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [messages, setMessages] = useState<ChatMessage[]>([welcome]);
-  const [accessCode, setAccessCode] = useState('');
   const sequence = useRef(1);
   const { lastActionResult } = useBank();
   const [recordedResult, setRecordedResult] = useState<ActionResult | null>(null);
@@ -43,7 +40,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       : message));
   }
 
-  return <ChatContext.Provider value={{ messages, setMessages, accessCode, setAccessCode, nextId: () => sequence.current++ }}>{children}</ChatContext.Provider>;
+  return <ChatContext.Provider value={{ messages, setMessages, nextId: () => sequence.current++ }}>{children}</ChatContext.Provider>;
 }
 
 export function useChat() {

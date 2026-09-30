@@ -9,7 +9,7 @@ const validInput = { messages: [{ role: 'user', content: 'What is my demo balanc
 
 // Keep offline tests independent of server secrets and NODE_ENV in the invoking shell.
 function createChatHandler(options: Parameters<typeof configureChatHandler>[0]) {
-  return configureChatHandler({ accessCode: () => undefined, appOrigin: () => undefined, allowLocalWithoutAccessCode: true, ...options });
+  return configureChatHandler({ appOrigin: () => undefined, ...options });
 }
 
 function request(input: unknown = validInput, init: RequestInit = {}) {
@@ -277,94 +277,17 @@ test('limits simultaneous provider requests to three and releases slots after pr
   assert.equal((await next).status, 200);
 });
 
-function accessRequest(url: string, accessCode?: string) {
-  const headers = new Headers({ 'Content-Type': 'application/json', Origin: new URL(url).origin });
-  if (accessCode !== undefined) headers.set('X-Digi-Access-Code', accessCode);
-  return new Request(url, { method: 'POST', headers, body: JSON.stringify(validInput) });
-}
-
-test('hosted chat fails closed when its demo access code is missing or too short', async () => {
-  let calls = 0;
-  const hostedEndpoint = 'https://digibank.example/api/chat';
-  for (const accessCode of [undefined, '', '   ', 'short-code', 'a'.repeat(15)]) {
-    const handler = createChatHandler({
-      apiKey: () => testKey,
-      accessCode: () => accessCode,
-      fetch: async () => { calls += 1; return completedReply(); },
-    });
-    assert.match(await assertError(await handler(accessRequest(hostedEndpoint, accessCode)), 503), /access configuration/);
-  }
-  assert.equal(calls, 0);
-});
-
-test('configured chat rejects missing, wrong and oversized access codes before calling NanoGPT', async () => {
-  const accessCode = 'test-only-demo-access-code';
-  let calls = 0;
-  const handler = createChatHandler({
-    apiKey: () => testKey,
-    accessCode: () => accessCode,
-    fetch: async () => { calls += 1; return completedReply(); },
-  });
-  for (const suppliedCode of [undefined, '', 'wrong-code', 'a'.repeat(129)]) {
-    const response = await handler(accessRequest('https://digibank.example/api/chat', suppliedCode));
-    assert.match(await assertError(response, 401, accessCode), /demo access code/);
-  }
-  // Configuring a code also protects localhost, despite the local development allowance.
-  await assertError(await handler(accessRequest(endpoint)), 401, accessCode);
-  assert.equal(calls, 0);
-});
-
-test('a valid hosted access code permits chat but is never forwarded to NanoGPT', async () => {
-  const accessCode = 'test-only-demo-access-code';
-  let calls = 0;
-  const handler = createChatHandler({
-    apiKey: () => testKey,
-    accessCode: () => accessCode,
-    allowLocalWithoutAccessCode: false,
-    fetch: async (url, init) => {
-      calls += 1;
-      assert.equal(url, 'https://api.nanogpt.com/v1/chat/completions');
-      const headers = new Headers(init?.headers);
-      assert.deepEqual([...headers.keys()].sort(), ['authorization', 'content-type']);
-      assert.equal(headers.get('Authorization'), `Bearer ${testKey}`);
-      assert.equal(headers.get('X-Digi-Access-Code'), null);
-      assert.ok(!String(init?.body).includes(accessCode));
-      assert.ok(!JSON.stringify([...headers]).includes(accessCode));
-      return completedReply('Access granted.');
-    },
-  });
-  const response = await handler(accessRequest('https://digibank.example/api/chat', accessCode));
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { reply: 'Access granted.' });
-  assert.equal(calls, 1);
-});
-
-test('unconfigured local development works only when explicitly allowed', async () => {
-  let calls = 0;
-  const fetch: typeof globalThis.fetch = async () => { calls += 1; return completedReply(); };
-  const local = createChatHandler({ apiKey: () => testKey, accessCode: () => undefined, allowLocalWithoutAccessCode: true, fetch });
-  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
-    assert.equal((await local(accessRequest(`http://${hostname}:8081/api/chat`))).status, 200);
-  }
-  const locked = createChatHandler({ apiKey: () => testKey, accessCode: () => undefined, allowLocalWithoutAccessCode: false, fetch });
-  await assertError(await locked(accessRequest(endpoint)), 503);
-  assert.equal(calls, 3);
-});
-
-test('hosted proxy requests accept the configured public origin and authenticated native clients, but reject foreign origins', async () => {
-  const accessCode = 'test-only-demo-access-code';
+test('hosted chat permits requests from the configured public origin and rejects foreign origins', async () => {
   const appOrigin = 'https://digibank.example';
   const internalUrl = 'http://internal-proxy:3000/api/chat';
   let calls = 0;
   const handler = createChatHandler({
     apiKey: () => testKey,
-    accessCode: () => accessCode,
     appOrigin: () => appOrigin,
-    allowLocalWithoutAccessCode: false,
     fetch: async () => { calls += 1; return completedReply(); },
   });
   function proxyRequest(origin?: string) {
-    const headers = new Headers({ 'Content-Type': 'application/json', 'X-Digi-Access-Code': accessCode });
+    const headers = new Headers({ 'Content-Type': 'application/json' });
     if (origin !== undefined) headers.set('Origin', origin);
     return new Request(internalUrl, { method: 'POST', headers, body: JSON.stringify(validInput) });
   }
@@ -374,7 +297,7 @@ test('hosted proxy requests accept the configured public origin and authenticate
   for (const origin of ['https://foreign.example', 'https://digibank.example.attacker.example', new URL(internalUrl).origin]) {
     await assertError(await handler(proxyRequest(origin)), 403);
   }
-  assert.equal(calls, 1, 'rejected origins must not result in provider calls, even with a valid access code');
+  assert.equal(calls, 1, 'rejected origins must not result in provider calls');
   assert.equal((await handler(proxyRequest())).status, 200);
   assert.equal(calls, 2);
 });

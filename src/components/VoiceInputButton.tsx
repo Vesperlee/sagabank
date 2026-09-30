@@ -8,13 +8,11 @@ import { createWebVoiceRecorder } from '../lib/webVoiceRecorder';
 export type VoiceInputButtonProps = {
   active: boolean;
   disabled: boolean;
-  accessCode: string;
   onTranscript: (text: string) => void;
   onBusyChange?: (busy: boolean) => void;
-  onAccessRequired?: () => void;
 };
 
-async function transcribe(uri: string, accessCode: string, signal: AbortSignal): Promise<string> {
+async function transcribe(uri: string, signal: AbortSignal): Promise<string> {
   const body = new FormData();
   if (Platform.OS === 'web') {
     const audio = await (await fetch(uri, { signal })).blob();
@@ -29,13 +27,12 @@ async function transcribe(uri: string, accessCode: string, signal: AbortSignal):
   }
   const response = await fetch('/api/transcribe', {
     method: 'POST', body, signal,
-    headers: accessCode.trim() ? { 'X-Digi-Access-Code': accessCode.trim() } : {},
   });
   const data: unknown = await response.json();
   if (!response.ok) {
     const message = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
       ? data.error.slice(0, 500) : 'Voice transcription is unavailable. Please try again.';
-    throw new VoiceInputError(message, response.status === 401);
+    throw new VoiceInputError(message);
   }
   if (!data || typeof data !== 'object' || !('text' in data) || typeof data.text !== 'string') {
     throw new VoiceInputError('No transcript was returned. Please try again.');
@@ -70,8 +67,8 @@ export default function VoiceInputButton(props: VoiceInputButtonProps) {
     };
   }, [recorder]);
 
-  const { active, disabled, accessCode, onTranscript, onBusyChange, onAccessRequired } = props;
-  useEffect(() => { capture.current?.configure({ active, disabled, accessCode, onTranscript, onBusyChange, onAccessRequired }); }, [active, disabled, accessCode, onTranscript, onBusyChange, onAccessRequired]);
+  const { active, disabled, onTranscript, onBusyChange } = props;
+  useEffect(() => { capture.current?.configure({ active, disabled, onTranscript, onBusyChange }); }, [active, disabled, onTranscript, onBusyChange]);
 
   const busy = state.phase !== 'idle';
   const recording = state.phase === 'recording';

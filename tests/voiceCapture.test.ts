@@ -16,7 +16,6 @@ function fixture(overrides: Partial<Parameters<typeof createVoiceCapture>[0]> = 
   let records = 0;
   let uploads = 0;
   let releases = 0;
-  let accessRequests = 0;
   const capture = createVoiceCapture({
     requestPermission: async () => true,
     setRecordingMode: async () => {},
@@ -31,9 +30,9 @@ function fixture(overrides: Partial<Parameters<typeof createVoiceCapture>[0]> = 
     every: () => () => {},
     ...overrides,
   });
-  const options = { active: true, disabled: false, accessCode: '', onTranscript: (text: string) => { transcripts.push(text); }, onAccessRequired: () => { accessRequests++; } };
+  const options = { active: true, disabled: false, onTranscript: (text: string) => { transcripts.push(text); } };
   capture.configure(options);
-  return { capture, options, states, transcripts, deadlines, get records() { return records; }, get uploads() { return uploads; }, get releases() { return releases; }, get accessRequests() { return accessRequests; } };
+  return { capture, options, states, transcripts, deadlines, get records() { return records; }, get uploads() { return uploads; }, get releases() { return releases; } };
 }
 
 test('double start and stop clicks produce one recording and one editable transcript', async () => {
@@ -79,7 +78,7 @@ test('cancel aborts transcription and ignores even a provider response that arri
   const reply = deferred<string>();
   const uploading = deferred<void>();
   let signal: AbortSignal | undefined;
-  const demo = fixture({ transcribe: async (_uri, _code, requestSignal) => { signal = requestSignal; uploading.resolve(); return reply.promise; } });
+  const demo = fixture({ transcribe: async (_uri, requestSignal) => { signal = requestSignal; uploading.resolve(); return reply.promise; } });
   await demo.capture.start();
   const finishing = demo.capture.finish();
   await uploading.promise;
@@ -101,15 +100,10 @@ test('recording stops automatically at 60 seconds and transcribes only once', as
   assert.deepEqual(demo.transcripts, ['Open my cards']);
 });
 
-test('access errors request the access input and permission denial produces no upload', async () => {
+test('permission denial produces no upload', async () => {
   const blocked = fixture({ requestPermission: async () => false });
   await blocked.capture.start();
   assert.equal(blocked.records, 0);
+  assert.equal(blocked.uploads, 0);
   assert.match(blocked.states.at(-1)!.error, /Microphone access/);
-  const gated = fixture({ transcribe: async () => { throw new VoiceInputError('Enter the demo access code.', true); } });
-  await gated.capture.start();
-  await gated.capture.finish();
-  assert.equal(gated.accessRequests, 1);
-  assert.deepEqual(gated.transcripts, []);
-  assert.match(gated.states.at(-1)!.error, /access code/);
 });

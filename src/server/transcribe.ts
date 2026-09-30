@@ -1,11 +1,7 @@
 /// <reference types="node" />
-import { createHash, timingSafeEqual } from 'node:crypto';
-
 type HandlerOptions = {
   apiKey?: () => string | undefined;
-  accessCode?: () => string | undefined;
   appOrigin?: () => string | undefined;
-  allowLocalWithoutAccessCode?: boolean;
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
@@ -67,9 +63,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
   const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY);
-  const accessCode = options.accessCode ?? (() => process.env.DEMO_ACCESS_CODE);
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
-  const allowLocalWithoutAccessCode = options.allowLocalWithoutAccessCode ?? process.env.NODE_ENV !== 'production';
   let windowStart = now();
   let requests = 0;
   let active = 0;
@@ -82,17 +76,6 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     const allowedOrigin = appOrigin()?.trim() || (host ? `https://${host}` : url.origin);
     const isExpoApp = origin ? /https:\/\/[a-z0-9-]+\.expo\.app$/.test(origin) : false;
     if (origin && origin !== allowedOrigin && !isExpoApp) return json({ error: 'Please record from the banking app.' }, 403);
-    const expectedCode = accessCode()?.trim();
-    const localDevelopment = allowLocalWithoutAccessCode && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-    if (!expectedCode && !localDevelopment) return json({ error: 'Voice input is awaiting its demo access configuration.' }, 503);
-    if (expectedCode) {
-      if (expectedCode.length < 16) return json({ error: 'Voice input is awaiting its demo access configuration.' }, 503);
-      const suppliedCode = request.headers.get('X-Digi-Access-Code')?.trim() ?? '';
-      const hash = (value: string) => createHash('sha256').update(value).digest();
-      if (suppliedCode.length > 128 || !timingSafeEqual(hash(suppliedCode), hash(expectedCode))) {
-        return json({ error: 'Enter the demo access code to use voice input.' }, 401);
-      }
-    }
     const contentType = request.headers.get('content-type') ?? '';
     if (contentType.split(';')[0].trim().toLowerCase() !== 'multipart/form-data') {
       return json({ error: 'Send the recording as a multipart audio file.' }, 415);

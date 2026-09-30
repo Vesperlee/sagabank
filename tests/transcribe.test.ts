@@ -4,14 +4,13 @@ import test from 'node:test';
 import { createTranscriptionHandler as configureTranscriptionHandler } from '../src/server/transcribe';
 
 const testKey = 'test-only-transcription-key';
-const testAccess = 'test-only-demo-access-code';
 const endpoint = 'http://localhost:8081/api/transcribe';
 const fileLimit = 5 * 1024 * 1024;
 
 function handler(options: Parameters<typeof configureTranscriptionHandler>[0] = {}) {
   return configureTranscriptionHandler({
-    apiKey: () => testKey, accessCode: () => undefined, appOrigin: () => undefined,
-    allowLocalWithoutAccessCode: true, fetch: async () => Response.json({ text: 'Open my cards.' }),
+    apiKey: () => testKey, appOrigin: () => undefined,
+    fetch: async () => Response.json({ text: 'Open my cards.' }),
     ...options,
   });
 }
@@ -22,11 +21,10 @@ function audioForm(name = 'voice.webm', type = 'audio/webm', size = 8) {
   return form;
 }
 
-function request(form = audioForm(), options: { url?: string; accessCode?: string; origin?: string | null; headers?: HeadersInit; signal?: AbortSignal } = {}) {
+function request(form = audioForm(), options: { url?: string; origin?: string | null; headers?: HeadersInit; signal?: AbortSignal } = {}) {
   const url = options.url ?? endpoint;
   const headers = new Headers(options.headers);
   if (options.origin !== null) headers.set('Origin', options.origin ?? new URL(url).origin);
-  if (options.accessCode !== undefined) headers.set('X-Digi-Access-Code', options.accessCode);
   return new Request(url, { method: 'POST', headers, body: form, signal: options.signal });
 }
 
@@ -39,7 +37,6 @@ async function assertError(response: Response, status: number) {
   assert.equal(typeof body.error, 'string');
   assert.ok(body.error.length > 0);
   assert.ok(!body.error.includes(testKey));
-  assert.ok(!body.error.includes(testAccess));
   return body.error as string;
 }
 
@@ -47,7 +44,6 @@ test('transcribes with the fixed model and server key only in authorization, ret
   let calls = 0;
   const post = handler({
     apiKey: () => ` ${testKey} `,
-    accessCode: () => testAccess,
     fetch: async (url, init) => {
       calls += 1;
       assert.equal(url, 'https://api.nanogpt.com/v1/audio/transcriptions');
@@ -64,11 +60,10 @@ test('transcribes with the fixed model and server key only in authorization, ret
       assert.equal(file.type, 'audio/webm;codecs=opus');
       assert.equal(file.size, 8);
       assert.ok(!JSON.stringify([...upload]).includes(testKey));
-      assert.ok(!JSON.stringify([...upload]).includes(testAccess));
       return Response.json({ text: '  Send Alex $25.  ', action: { type: 'execute_transfer' }, internal: testKey });
     },
   });
-  const response = await post(request(audioForm('private-user-filename.webm', 'audio/webm;codecs=opus'), { accessCode: testAccess }));
+  const response = await post(request(audioForm('private-user-filename.webm', 'audio/webm;codecs=opus')));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { text: 'Send Alex $25.' });
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
@@ -141,29 +136,13 @@ test('rejects malformed multipart, incorrect methods and content types without a
   assert.equal(calls, 0);
 });
 
-test('uses the same access gate for hosted and configured local clients', async () => {
-  let calls = 0;
-  const provider: typeof fetch = async () => { calls += 1; return Response.json({ text: 'Allowed' }); };
-  for (const code of [undefined, '', 'short-code', 'a'.repeat(15)]) {
-    const post = handler({ accessCode: () => code, fetch: provider });
-    await assertError(await post(request(audioForm(), { url: 'https://digibank.example/api/transcribe', accessCode: code })), 503);
-  }
-  const post = handler({ accessCode: () => testAccess, fetch: provider });
-  for (const accessCode of [undefined, '', 'wrong-code', 'a'.repeat(129)]) {
-    await assertError(await post(request(audioForm(), { accessCode })), 401);
-  }
-  assert.equal(calls, 0);
-  assert.equal((await post(request(audioForm(), { accessCode: testAccess }))).status, 200);
-  assert.equal(calls, 1);
-});
-
-test('enforces public origin for proxy requests and permits authenticated native requests without origin', async () => {
+test('enforces public origin for proxy requests and permits native requests without origin', async () => {
   let calls = 0;
   const post = handler({
-    appOrigin: () => 'https://digibank.example', accessCode: () => testAccess, allowLocalWithoutAccessCode: false,
+    appOrigin: () => 'https://digibank.example',
     fetch: async () => { calls += 1; return Response.json({ text: 'Allowed' }); },
   });
-  const base = { url: 'http://internal-proxy:3000/api/transcribe', accessCode: testAccess };
+  const base = { url: 'http://internal-proxy:3000/api/transcribe' };
   for (const origin of ['https://foreign.example', 'https://digibank.example.attacker.example', 'http://internal-proxy:3000']) {
     await assertError(await post(request(audioForm(), { ...base, origin })), 403);
   }
@@ -173,19 +152,13 @@ test('enforces public origin for proxy requests and permits authenticated native
   assert.equal(calls, 2);
 });
 
-test('requires explicit local-development allowance without a code and a configured server API key', async () => {
+test('requires a configured server API key', async () => {
   let calls = 0;
   const provider: typeof fetch = async () => { calls += 1; return Response.json({ text: 'Allowed' }); };
-  const local = handler({ fetch: provider });
-  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
-    assert.equal((await local(request(audioForm(), { url: `http://${hostname}:8081/api/transcribe` }))).status, 200);
-  }
-  const locked = handler({ fetch: provider, allowLocalWithoutAccessCode: false });
-  await assertError(await locked(request()), 503);
   for (const key of [undefined, '  ']) {
     await assertError(await handler({ apiKey: () => key, fetch: provider })(request()), 503);
   }
-  assert.equal(calls, 3);
+  assert.equal(calls, 0);
 });
 
 test('sanitizes all provider error bodies and maps authentication, quota, format and service errors', async () => {
@@ -193,7 +166,7 @@ test('sanitizes all provider error bodies and maps authentication, quota, format
     [401, 503, /API key/], [403, 503, /model access/], [404, 503, /model access/],
     [429, 429, /billing and quota/], [400, 422, /could not read/], [415, 422, /could not read/], [500, 502, /could not respond/],
   ] as const) {
-    const post = handler({ fetch: async () => new Response(`Sensitive provider details: ${testKey} ${testAccess}`, { status: providerStatus }) });
+    const post = handler({ fetch: async () => new Response(`Sensitive provider details: ${testKey}`, { status: providerStatus }) });
     assert.match(await assertError(await post(request()), clientStatus), message);
   }
 });

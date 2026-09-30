@@ -37,7 +37,6 @@ type FailedRequest = {
   text: string;
   request: ChatRequest;
   error: string;
-  needsAccessCode: boolean;
 };
 
 const suggestions = [
@@ -67,18 +66,17 @@ export default function ChatModal({
 }: ChatModalProps) {
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
-  const { messages, setMessages, accessCode, setAccessCode, nextId } = useChat();
+  const { messages, setMessages, nextId } = useChat();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceNeedsAccess, setVoiceNeedsAccess] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const sendingRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
   const activeUserId = useRef<number | null>(null);
   const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending && !voiceBusy;
-  const canRetry = !isSending && !voiceBusy && (!failedRequest?.needsAccessCode || accessCode.trim().length > 0);
+  const canRetry = !isSending && !voiceBusy;
 
   useEffect(() => () => {
     const request = requestRef.current;
@@ -112,22 +110,19 @@ export default function ChatModal({
     requestRef.current = controller;
     activeUserId.current = userId;
     const timeout = setTimeout(() => controller.abort(), 55000);
-    let failure = 'Couldn’t reach the assistant. Check your connection and try again.';
-    let needsAccessCode = false;
+    let failure = "Couldn't reach the assistant. Check your connection and try again.";
 
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessCode.trim() ? { 'X-Digi-Access-Code': accessCode.trim() } : {}),
         },
         body: JSON.stringify(request),
         signal: controller.signal,
       });
       const data: unknown = await response.json();
       if (!response.ok) {
-        needsAccessCode = response.status === 401;
         failure = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
           ? data.error.slice(0, 500)
           : 'The assistant is unavailable right now. Please try again.';
@@ -157,7 +152,7 @@ export default function ChatModal({
       if (requestRef.current !== controller) return;
       if (controller.signal.aborted) failure = 'The assistant took too long to respond. Please try again.';
       setMessages((current) => current.map((message) => message.id === userId ? { ...message, failed: true } : message));
-      setFailedRequest({ userId, text, request, error: failure, needsAccessCode });
+      setFailedRequest({ userId, text, request, error: failure });
     } finally {
       clearTimeout(timeout);
       if (requestRef.current === controller) {
@@ -312,40 +307,16 @@ export default function ChatModal({
               {failedRequest && (
                 <View style={styles.errorPanel}>
                   <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.errorText}>{failedRequest.error}</Text>
-                  {failedRequest.needsAccessCode && (
-                    <View style={styles.accessCodeSection}>
-                      <Text style={styles.accessCodeLabel}>Demo access code</Text>
-                      <Text style={styles.accessCodeHint}>Use the code shared by your demo host.</Text>
-                      <TextInput
-                        value={accessCode}
-                        onChangeText={setAccessCode}
-                        accessibilityLabel="Demo access code"
-                        accessibilityHint="Enter the code shared by your demo host, then unlock chat to retry your message."
-                        placeholder="Enter access code"
-                        placeholderTextColor="#8b949a"
-                        secureTextEntry
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoComplete="off"
-                        editable={!isSending}
-                        returnKeyType="go"
-                        onSubmitEditing={retryLastMessage}
-                        submitBehavior="submit"
-                        selectionColor="#e52032"
-                        style={styles.accessCodeInput}
-                      />
-                    </View>
-                  )}
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={failedRequest.needsAccessCode ? 'Unlock chat and retry last message' : 'Retry last message'}
+                    accessibilityLabel="Retry last message"
                     accessibilityState={{ disabled: !canRetry }}
                     disabled={!canRetry}
                     onPress={retryLastMessage}
                     style={({ pressed }) => [styles.retryButton, (!canRetry || pressed) && styles.pressed]}
                   >
-                    <Ionicons name={failedRequest.needsAccessCode ? 'lock-open-outline' : 'refresh-outline'} size={15} color="#e52032" />
-                    <Text style={styles.retryText}>{failedRequest.needsAccessCode ? 'Unlock chat' : 'Try again'}</Text>
+                    <Ionicons name="refresh-outline" size={15} color="#e52032" />
+                    <Text style={styles.retryText}>Try again</Text>
                   </Pressable>
                 </View>
               )}
@@ -405,26 +376,10 @@ export default function ChatModal({
                 <VoiceInputButton
                   active={visible}
                   disabled={isSending}
-                  accessCode={accessCode}
                   onBusyChange={setVoiceBusy}
-                  onAccessRequired={() => setVoiceNeedsAccess(true)}
                   onTranscript={text => setDraft(current => current.trim() ? `${current.trimEnd()} ${text}` : text)}
                 />
                 {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
-                {voiceNeedsAccess && <View style={styles.voiceAccess}>
-                  <Text style={styles.accessCodeLabel}>Unlock voice with your demo access code</Text>
-                  <TextInput
-                    value={accessCode}
-                    onChangeText={setAccessCode}
-                    accessibilityLabel="Voice demo access code"
-                    secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off"
-                    placeholder="Code shared by your demo host"
-                    style={styles.accessCodeInput}
-                  />
-                  <Pressable accessibilityRole="button" disabled={!accessCode.trim()} onPress={() => setVoiceNeedsAccess(false)} style={styles.retryButton}>
-                    <Text style={styles.retryText}>Use code, then record again</Text>
-                  </Pressable>
-                </View>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
                   <Text style={styles.demoNoteText}>Chat, voice recordings and demo account context go to NanoGPT. Critical actions need separate approval.</Text>
@@ -485,11 +440,6 @@ const styles = StyleSheet.create({
   pendingText: { color: '#7a858c', fontSize: 12 },
   errorPanel: { marginLeft: 35, marginBottom: 22, padding: 14, borderWidth: 1, borderColor: '#f3d3d7', borderRadius: 14, backgroundColor: '#fff3f4' },
   errorText: { color: '#8b3743', fontSize: 12, lineHeight: 18 },
-  accessCodeSection: { marginTop: 14 },
-  voiceAccess: { gap: 8, marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#fff3f4' },
-  accessCodeLabel: { color: '#42515a', fontSize: 12, fontWeight: '700' },
-  accessCodeHint: { color: '#7a858c', fontSize: 11, lineHeight: 17, marginTop: 4, marginBottom: 9 },
-  accessCodeInput: { minHeight: 46, borderWidth: 1, borderColor: '#e2e6e9', borderRadius: 10, backgroundColor: '#ffffff', color: '#1c2930', fontSize: 12, paddingHorizontal: 12, paddingVertical: 10 },
   retryButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start', paddingRight: 12, marginBottom: -7 },
   retryText: { color: '#e52032', fontSize: 12, fontWeight: '700' },
   actionOutcome: { color: '#278368', fontWeight: '600', fontSize: 12, lineHeight: 19, borderTopWidth: 1, borderTopColor: '#e9edef', marginTop: 12, paddingTop: 12 },
