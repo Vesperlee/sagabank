@@ -1,0 +1,42 @@
+# Dependencies and generated output
+node_modules/
+work/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.tsbuildinfo
+/ios
+/android
+
+# Credentials and local environment
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+.env
+.env.*
+!.env.example
+demo-access.local.txt
+credentials.json
+
+# Local logs and metadata
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+.git/
+
+# Files not required to compile the app
+AGENTS.md
+README.md
+tests/
+coverage/
+*.apk
+*.aab
+*.ipa

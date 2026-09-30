@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "digi · Everyday banking",
+    "slug": "digibank-demo",
+    "scheme": "digibank-demo",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#f7f8fa",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.demo.digibank"
+    },
+    "android": {
+      "package": "com.demo.digibank",
+      "predictiveBackGestureEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "server",
+      "name": "digi · Everyday banking",
+      "description": "A little clarity. A little control. Your everyday banking demo."
+    },
+    "plugins": [
+      ["expo-router", { "origin": "https://digibank-vesperlee-luna.expo.app" }],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#f7f8fa",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160
+        }
+      ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e14432db-4947-48f3-9899-a7c8fba0d193"
+      }
+    },
+    "owner": "vesperlee"
+  }
+}
