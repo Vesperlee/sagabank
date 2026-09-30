@@ -37,6 +37,7 @@
     "web": "expo start --web",
     "build:web": "expo export --platform web",
     "build:apk": "npx eas-cli@latest build --platform android --profile preview",
+    "deploy:web": "npx eas-cli@latest deploy --non-interactive",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "test": "tsx --test tests/*.test.ts"

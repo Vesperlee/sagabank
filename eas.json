@@ -8,8 +8,16 @@
       "developmentClient": false,
       "environment": "preview",
       "android": {
-        "buildType": "apk"
+        "image": "latest"
+      },
+      "ios": {
+        "image": "latest"
       }
+    }
+  },
+  "deploy": {
+    "production": {
+      "environment": "production"
     }
   }
 }
