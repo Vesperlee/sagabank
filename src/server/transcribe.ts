@@ -62,7 +62,7 @@ async function readAudioForm(request: Request, contentType: string): Promise<For
 export function createTranscriptionHandler(options: HandlerOptions = {}) {
   const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
-  const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY);
+  const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY ?? process.env.OPENAI_API_KEY);
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
   let windowStart = now();
   let requests = 0;
@@ -100,7 +100,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       return json({ error: 'Use an MP3, MP4, MPEG, MPGA, M4A, WAV or WebM audio recording.' }, 415);
     }
     const key = apiKey()?.trim();
-    if (!key) return json({ error: 'Voice input needs a NanoGPT API key in the server configuration.' }, 503);
+    if (!key) return json({ error: 'Voice input needs an API key in the server configuration.' }, 503);
     if (now() - windowStart >= 60_000) { requests = 0; windowStart = now(); }
     if (requests >= 10 || active >= 2) {
       return json({ error: 'Voice input is busy. Please wait a minute and try again.' }, 429, { 'Retry-After': '60' });
@@ -116,7 +116,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       const upload = new FormData();
       upload.set('file', file, `recording.${extension}`);
       upload.set('model', MODEL);
-      const result = await fetchProvider('https://api.nanogpt.com/v1/audio/transcriptions', {
+      const result = await fetchProvider('https://api.openai.com/v1/audio/transcriptions', {
         method: 'POST',
         // The runtime supplies the multipart boundary. Neither the key nor demo access code enters the body.
         headers: { Authorization: `Bearer ${key}` },
@@ -125,9 +125,9 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       });
       if (!result.ok) {
         // Provider diagnostics can contain credentials or internal details. Never forward their bodies.
-        if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
+        if (result.status === 401) return json({ error: 'The API key was rejected. Update the server key and try again.' }, 503);
         if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to transcription. Check model access with your provider.' }, 503);
-        if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
+        if (result.status === 429) return json({ error: 'Usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
         if (result.status === 400 || result.status === 415) return json({ error: 'The speech service could not read this audio. Please record again.' }, 422);
         return json({ error: 'The speech service could not respond. Please try again shortly.' }, 502);
       }
