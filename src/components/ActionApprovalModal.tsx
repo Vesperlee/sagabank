@@ -68,7 +68,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                     <Detail label="To" value={transfer.recipient} strong />
                     <Detail label="Recipient account" value={transfer.account} />
                     <View style={styles.divider} />
-                    <Detail label="From" value="DBS Multiplier" />
+                    <Detail label="From" value="DPS Multiplier" />
                     <Detail label="Source account" value="•••• 6821" />
                     <Detail label="Note" value={transfer.note || 'No note'} />
                     <View style={styles.divider} />
@@ -79,7 +79,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                   <Text style={styles.amountLabel}>DEMO CARD CHANGE</Text>
                   <Text style={styles.cardTitle}>{request.action.frozen ? 'Freeze card' : 'Unfreeze card'}</Text>
                   <View style={styles.details}>
-                    <Detail label="Card" value="DBS Visa Debit" strong />
+                    <Detail label="Card" value="DPS Visa Debit" strong />
                     <Detail label="Card number" value="•••• •••• •••• 4281" />
                     <Detail label="New status" value={request.action.frozen ? 'Frozen' : 'Active'} strong />
                   </View>

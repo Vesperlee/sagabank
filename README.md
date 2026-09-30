@@ -1,6 +1,6 @@
 # digi · Everyday banking
 
-A minimal, functional React Native banking demo inspired by the supplied DBS reference. One TypeScript codebase runs on web, Android, and iOS using Expo SDK 57.
+A minimal, functional React Native banking demo inspired by the supplied DPS reference. One TypeScript codebase runs on web, Android, and iOS using Expo SDK 57.
 
 The previously deployed demo is at [digibank-vesperlee-luna.expo.app](https://digibank-vesperlee-luna.expo.app). The agent and voice features described below are changes in this local project; they require a new server deployment and, for existing native installations, a rebuilt app. No deployment is part of these local changes. Open **Ask digi**, send a message, and enter the private code from `demo-access.local.txt` when prompted. Only share that code with your testers.
 
@@ -25,7 +25,7 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 
 ## Try it
 
-1. Start on the overview with SGD 80,000.00 in the demo DBS Multiplier account.
+1. Start on the overview with SGD 80,000.00 in the demo DPS Multiplier account.
 2. Choose **Send money**, **Transfer funds**, or the **Pay & transfer** navigation item.
 3. Select Alex Tan or enter a recipient name and a 6–18 digit account number.
 4. Enter an amount, review it, and confirm. A receipt appears; the balance and recent activity update immediately.
@@ -48,7 +48,7 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Microphone input through Expo Audio and server-side transcription using the same NanoGPT key. Transcripts become editable drafts.
 - Notification, account detail, help, and preferences dialogs with sample information.
 
-Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat uses a shared demo access code and sends your messages, recent conversation, fictional balance, and sample card status to NanoGPT. The chat API request uses `store: false`; this is not a promise of zero retention by the provider. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. The savings goal is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DBS application.
+Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat uses a shared demo access code and sends your messages, recent conversation, fictional balance, and sample card status to NanoGPT. The chat API request uses `store: false`; this is not a promise of zero retention by the provider. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. The savings goal is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
 
 ## Agent actions and approval
 
