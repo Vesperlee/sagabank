@@ -14,7 +14,7 @@ export type ChatMessage = {
 export const welcome: ChatMessage = {
   id: 0,
   role: 'assistant',
-  text: 'Hi Clara! I can answer questions, open menus, and prepare a transfer or card change. Critical actions need your approval on a separate screen.',
+  text: 'Hi John! I can answer questions, open menus, and prepare a transfer or card change. Critical actions need your approval on a separate screen.',
 };
 
 type ChatState = {
