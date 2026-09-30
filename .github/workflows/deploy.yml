@@ -25,6 +25,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Build web export
+        run: npm run build:web
+
       - name: Deploy to EAS Hosting
         run: npx eas-cli@latest deploy --non-interactive --environment production
         env:
