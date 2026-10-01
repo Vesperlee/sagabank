@@ -2,7 +2,7 @@
 
 A minimal, functional React Native banking demo inspired by the supplied DPS reference. One TypeScript codebase runs on web, Android, and iOS using Expo SDK 57.
 
-The previously deployed demo is at [digibank-vesperlee-luna.expo.app](https://digibank-vesperlee-luna.expo.app). The agent and voice features described below are changes in this local project; they require a new server deployment and, for existing native installations, a rebuilt app. No deployment is part of these local changes. Open **Ask digi**, send a message, and enter the private code from `demo-access.local.txt` when prompted. Only share that code with your testers.
+The hosted demo is at [digibank-vesperlee-luna.expo.app](https://digibank-vesperlee-luna.expo.app). Pushes to `main` automatically build and deploy the web app and API routes to production through `.github/workflows/deploy.yml`. Open **Ask digi** to chat; the deployed server needs the NanoGPT configuration described below.
 
 ## Run the demo
 
@@ -48,7 +48,7 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Microphone input through Expo Audio and server-side transcription using the same NanoGPT key. Transcripts become editable drafts.
 - Notification, account detail, help, and preferences dialogs with sample information.
 
-Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat uses a shared demo access code and sends your messages, recent conversation, fictional balance, and sample card status to NanoGPT. The chat API request uses `store: false`; this is not a promise of zero retention by the provider. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. The savings goal is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
+Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, and sample card status to NanoGPT. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. The savings goal is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
 
 ## Agent actions and approval
 
@@ -60,11 +60,11 @@ This is a local demonstration of an approval boundary, not real-bank authenticat
 
 ## Configure AI chat
 
-The supplied key is configured in the local `.env.local` file in this working copy. This file is excluded from Git and EAS uploads. Rotate any key shared in a conversation, then replace its value here and restart Expo. Never put the key in an `EXPO_PUBLIC_` variable, client code, or a source archive.
+For local development, copy `.env.example` to `.env.local`, set `NANOGPT_API_KEY` to your NanoGPT API key, and restart Expo. This file is excluded from Git and EAS source uploads, so it is not available to the GitHub deployment workflow. Never put the key in an `EXPO_PUBLIC_` variable, client code, or a source archive.
 
-For a fresh copy, copy `.env.example` to `.env.local` and set `NANOGPT_API_KEY` to your NanoGPT API key. The project must have API billing/quota and access to `glm-5.3-thinking` for chat and `whisper-1` for voice input. Both endpoints use this same server-side key.
+The NanoGPT account must have API billing/quota and access to `z-ai/glm-5.3:thinking` for chat and `whisper-1` for voice input. Both endpoints use this same server-side key.
 
-The browser sends `POST /api/chat` to the Expo server. Only the server reads the key and calls `https://api.nanogpt.com/v1/chat/completions`. The model is fixed to `glm-5.3-thinking`. Its tool calls are validated on the server and again in the client before they open a menu or prepare an approval request. Approval and execution are never exposed as model tools. No SDK installation is needed.
+The browser sends `POST /api/chat` to the Expo server. Only the server reads the key and calls `https://nano-gpt.com/api/v1/chat/completions`. The model is fixed to `z-ai/glm-5.3:thinking`. Its tool calls are validated on the server and again in the client before they open a menu or prepare an approval request. Approval and execution are never exposed as model tools. No SDK installation is needed.
 
 Each user message can contain up to 2,000 characters. The app sends up to 19 recent messages and drops oldest complete turns when the conversation exceeds 24,000 characters. The server limits response length, times out after 45 seconds, and applies a local demo budget of 30 requests per minute and three concurrent requests per process. API errors appear in the chat with a retry option; failed requests are excluded from later conversation history.
 
@@ -72,17 +72,19 @@ Each user message can contain up to 2,000 characters. The app sends up to 19 rec
 
 Tap the microphone in the chat composer to record, then stop to transcribe or cancel to discard the recording. Recording stops automatically after 60 seconds. The transcript is placed in the message draft for review and editing; it is never sent as a chat message or treated as an approval automatically. Closing chat or cancelling abandons the voice session.
 
-The app uploads one audio file to `POST /api/transcribe`. That server route calls NanoGPT's audio transcription endpoint using `whisper-1`, the same `NANOGPT_API_KEY`, and the same demo access-code check as chat. It accepts up to 5 MiB of audio, limits returned text to 2,000 characters, times out after 45 seconds, and applies a separate per-process allowance of 10 requests per minute with two concurrent requests. Provider and permission errors appear in the composer so the user can retry or type instead.
+The app uploads one audio file to `POST /api/transcribe`. That server route calls NanoGPT's audio transcription endpoint using `whisper-1` and the same `NANOGPT_API_KEY`. It accepts up to 5 MiB of audio, limits returned text to 2,000 characters, times out after 45 seconds, and applies a separate per-process allowance of 10 requests per minute with two concurrent requests. Provider and permission errors appear in the composer so the user can retry or type instead.
 
 Microphone recording needs the user's browser or device permission. Web recording requires a secure context such as HTTPS or localhost. The `expo-audio` plugin configures the native microphone permission; existing APKs must be rebuilt and reinstalled to include the audio module and permission configuration. Test recording on the target device after installing the new build.
 
-Web output contains both `dist/client` and `dist/server`. To preview an exported build locally, run `npm run build:web`, then `npx expo serve`. A static file host alone cannot run the AI endpoint. For hosting, deploy the Expo server and set `NANOGPT_API_KEY` and `DEMO_ACCESS_CODE` as server-only environment variables. On EAS Hosting, choose **sensitive** visibility; its separate **secret** visibility is not supported by Hosting. Never prefix either value with `EXPO_PUBLIC_`.
+### Production deployment
 
-Hosted chat refuses requests until a demo access code of at least 16 characters is configured. A random code has been generated for this working copy in `.env.local` and `demo-access.local.txt`; both are excluded from Git and EAS source uploads. Share the code privately with testers. The app prompts for it when a chat request needs access, and keeps it only in memory. It is not included in the APK. Unconfigured chat is allowed only for non-production localhost development. The shared code and per-process limits suit a small invite-only demo; wider distribution needs individual sign-in and a shared per-user rate limiter.
+Web output contains both `dist/client` and `dist/server`. To preview an exported build locally, run `npm run build:web`, then `npx expo serve`. A static file host alone cannot run the AI endpoint.
 
-The app is linked to [`@vesperlee/digibank-demo`](https://expo.dev/accounts/vesperlee/projects/digibank-demo) on Expo. The production EAS Hosting environment stores `NANOGPT_API_KEY` and `DEMO_ACCESS_CODE` with sensitive visibility. `APP_ORIGIN` is set to `https://digibank-vesperlee-luna.expo.app` so browser-origin checks use the public address behind Expo's reverse proxy. Expo Router's native `origin` points to that same HTTPS address. The APK build uses the separate preview environment without either server credential. Changes to EAS Hosting environment variables require a new deployment. See [EAS Hosting setup](https://docs.expo.dev/eas/hosting/get-started/) and [server environment variables](https://docs.expo.dev/eas/environment-variables/usage/).
+The app is linked to [`@vesperlee/digibank-demo`](https://expo.dev/accounts/vesperlee/projects/digibank-demo) on Expo. In that project's environment variables, set `NANOGPT_API_KEY` in the **production** environment with **Sensitive** visibility. EAS Hosting does not support **Secret** visibility. Set `APP_ORIGIN` to `https://digibank-vesperlee-luna.expo.app` for the public browser address. Keep both variables server-side, without an `EXPO_PUBLIC_` prefix. The current chat and transcription routes do not require a demo access code.
 
-Native apps can use the development server while developing. A standalone APK needs an online deployed API server: configure the Expo Router plugin's `origin` to that HTTPS server before rebuilding. This project's configured native origin still points to the hosted demo, so local server changes alone do not update the API used by an installed APK. Deploy both updated API routes to that origin, or deliberately point a development build at a reachable development server. Previously built APKs do not receive these source changes automatically, and chat/transcription require internet access. See [Expo API routes](https://docs.expo.dev/router/web/api-routes/) and the [GLM 5.3 model documentation](https://docs.nanogpt.com).
+The GitHub workflow uses the repository's `EXPO_TOKEN` secret to authenticate with Expo, builds the web export, then runs `npm run deploy:web -- --prod`. The `deploy:web` script supplies `--environment production` to load that Expo environment's server variables; `--prod` assigns the deployment to the production site alias. The production alias alone does not select the environment variables. After changing a server variable, rerun the workflow (or push to `main`) to build and deploy again. Existing deployments keep their previous values. See [EAS Hosting setup](https://docs.expo.dev/eas/hosting/get-started/) and [server environment variables](https://docs.expo.dev/eas/environment-variables/usage/).
+
+Native apps can use the development server while developing. A standalone APK needs an online deployed API server: configure the Expo Router plugin's `origin` to that HTTPS server before rebuilding. This project's configured native origin points to the hosted demo, so server deployments at that address update the API used by installed apps. Changes to native modules or bundled app code require an updated native build. Chat and transcription require internet access. See [Expo API routes](https://docs.expo.dev/router/web/api-routes/) and the [NanoGPT API documentation](https://docs.nano-gpt.com).
 
 ## Build an installable Android APK
 
@@ -118,7 +120,7 @@ npx eas-cli@latest login
 npx eas-cli@latest build --platform android --profile preview
 ```
 
-This working copy is already linked to the selected Expo account, and Expo manages its generated Android signing keystore. If building without a Git repository, set `EAS_NO_VCS=1` for the build command. `.easignore` excludes local environment files, the tester code, generated native folders, and build output from source uploads.
+This working copy is already linked to the selected Expo account, and Expo manages its generated Android signing keystore. If building without a Git repository, set `EAS_NO_VCS=1` for the build command. `.easignore` excludes local environment files, generated native folders, and build output from source uploads.
 
 When the build finishes, open the download link on your Android device and install the `.apk`. Android may ask you to allow installation from the browser or file manager you used. The profile explicitly produces an APK rather than a Play Store app bundle. See the [Expo APK build and installation guide](https://docs.expo.dev/build-reference/apk/) and [first-build setup guide](https://docs.expo.dev/build/setup/).
 
@@ -135,7 +137,7 @@ npx expo-doctor
 
 The web export is written to `dist/client` and `dist/server`; use an Expo-compatible server instead of opening its HTML directly. Native exports verify that Android/iOS JavaScript bundles compile; they are not installable APK/IPA files.
 
-The automated checks cover money precision and transfer validation, allowed agent actions, approval snapshots and replay prevention, current-balance checks, expiry and rejection, access-code gates, request limits, and provider error handling. Provider responses in automated tests are mocked. Run the commands above against the current source; successful exports verify compilation but do not verify a physical microphone, a rebuilt APK, or a newly deployed service. Test those separately before sharing an updated demo.
+The automated checks cover money precision and transfer validation, allowed agent actions, approval snapshots and replay prevention, current-balance checks, expiry and rejection, request limits, and provider error handling. Provider responses in automated tests are mocked. Run the commands above against the current source; successful exports verify compilation but do not verify a physical microphone, a rebuilt APK, or a newly deployed service. Test those separately before sharing an updated demo.
 
 ## Structure
 

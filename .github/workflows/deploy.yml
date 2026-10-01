@@ -25,10 +25,17 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
       - name: Build web export
         run: npm run build:web
 
       - name: Deploy to EAS Hosting
-        run: npx eas-cli@latest deploy --non-interactive --prod
+        # The script loads production server variables; --prod promotes this deployment.
+        run: npm run deploy:web -- --prod
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

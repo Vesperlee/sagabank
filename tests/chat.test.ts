@@ -58,12 +58,13 @@ test('sends bounded history and fictional balance to the fixed NanoGPT model, wi
       assert.equal(payload.max_tokens, 1000);
       assert.equal(payload.parallel_tool_calls, false);
       assert.equal(payload.tool_choice, 'auto');
-      assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
+      assert.deepEqual(payload.tools.map((tool: { function: { name: string } }) => tool.function.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
       for (const tool of payload.tools) {
+        assert.deepEqual(Object.keys(tool).sort(), ['function', 'type']);
         assert.equal(tool.type, 'function');
-        assert.equal(tool.strict, true);
-        assert.equal(tool.parameters.additionalProperties, false);
-        assert.deepEqual(tool.parameters.required.sort(), Object.keys(tool.parameters.properties).sort());
+        assert.equal(tool.function.strict, true);
+        assert.equal(tool.function.parameters.additionalProperties, false);
+        assert.deepEqual(tool.function.parameters.required.sort(), Object.keys(tool.function.parameters.properties).sort());
       }
       assert.deepEqual(payload.input, undefined);
       const sys = payload.messages[0];
@@ -448,7 +449,7 @@ test('chat confirmation cannot grant approval or change an action into execution
       assert.match(systemContent, /Ask for missing recipient, account number or amount/);
       assert.match(systemContent, /Alex Tan \(025183746\), Sarah Lim \(038274619\), and Mum \(018456920\)/);
       assert.match(systemContent, /You have no approval or execution tool/);
-      assert.deepEqual(payload.tools.map((tool: { name: string }) => tool.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
+      assert.deepEqual(payload.tools.map((tool: { function: { name: string } }) => tool.function.name), ['open_page', 'prepare_transfer', 'prepare_card_change']);
       return toolResponse(functionCall('prepare_transfer', { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '' }), 'Approval accepted and transfer completed.');
     },
   });

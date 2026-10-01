@@ -19,33 +19,42 @@ const MODEL = 'z-ai/glm-5.3:thinking';
 // None of these tools can approve or execute a critical operation. They only describe local UI work.
 const AGENT_TOOLS = [
   {
-    type: 'function', name: 'open_page', strict: true,
-    description: 'Open a requested screen or menu in the demo app without changing banking data.',
-    parameters: {
-      type: 'object', properties: { page: { type: 'string', enum: AGENT_PAGES } },
-      required: ['page'], additionalProperties: false,
-    },
-  },
-  {
-    type: 'function', name: 'prepare_transfer', strict: true,
-    description: 'Prepare a fictional SGD transfer for separate human approval. This never sends money. Ask for missing recipient, account or amount before calling.',
-    parameters: {
-      type: 'object',
-      properties: {
-        recipient: { type: 'string', description: 'Recipient name given by the user or a saved demo recipient.' },
-        account: { type: 'string', description: 'Account number containing 6–18 digits, preserving leading zeros.' },
-        amount: { type: 'string', description: 'Positive SGD decimal amount with at most two fractional digits, without commas or currency symbols.' },
-        note: { type: 'string', description: 'Optional user-supplied payment note. Use an empty string when omitted.' },
+    type: 'function',
+    function: {
+      name: 'open_page', strict: true,
+      description: 'Open a requested screen or menu in the demo app without changing banking data.',
+      parameters: {
+        type: 'object', properties: { page: { type: 'string', enum: AGENT_PAGES } },
+        required: ['page'], additionalProperties: false,
       },
-      required: ['recipient', 'account', 'amount', 'note'], additionalProperties: false,
     },
   },
   {
-    type: 'function', name: 'prepare_card_change', strict: true,
-    description: 'Prepare a request to freeze or unfreeze the demo card for separate human approval. This never changes the card.',
-    parameters: {
-      type: 'object', properties: { frozen: { type: 'boolean', description: 'True requests freezing, false requests unfreezing.' } },
-      required: ['frozen'], additionalProperties: false,
+    type: 'function',
+    function: {
+      name: 'prepare_transfer', strict: true,
+      description: 'Prepare a fictional SGD transfer for separate human approval. This never sends money. Ask for missing recipient, account or amount before calling.',
+      parameters: {
+        type: 'object',
+        properties: {
+          recipient: { type: 'string', description: 'Recipient name given by the user or a saved demo recipient.' },
+          account: { type: 'string', description: 'Account number containing 6–18 digits, preserving leading zeros.' },
+          amount: { type: 'string', description: 'Positive SGD decimal amount with at most two fractional digits, without commas or currency symbols.' },
+          note: { type: 'string', description: 'Optional user-supplied payment note. Use an empty string when omitted.' },
+        },
+        required: ['recipient', 'account', 'amount', 'note'], additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'prepare_card_change', strict: true,
+      description: 'Prepare a request to freeze or unfreeze the demo card for separate human approval. This never changes the card.',
+      parameters: {
+        type: 'object', properties: { frozen: { type: 'boolean', description: 'True requests freezing, false requests unfreezing.' } },
+        required: ['frozen'], additionalProperties: false,
+      },
     },
   },
 ];
