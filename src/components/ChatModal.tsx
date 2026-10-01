@@ -16,11 +16,14 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { isAgentAction, type AgentAction } from '../lib/agent';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
+import { useBank } from '../context/BankContext';
+import type { BankNotification, SavingsGoal } from '../lib/demoData';
 import VoiceInputButton from './VoiceInputButton';
 
 export type ChatModalProps = {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   balanceCents: number;
   frozen: boolean;
   onAction: (action: AgentAction) => { message: string; approvalId?: string };
@@ -30,6 +33,8 @@ type ChatRequest = {
   messages: { role: Message['role']; content: string }[];
   balanceCents: number;
   frozen: boolean;
+  savingsGoal: SavingsGoal;
+  notifications: BankNotification[];
 };
 
 type FailedRequest = {
@@ -42,7 +47,7 @@ type FailedRequest = {
 const suggestions = [
   'What is my balance?',
   'Open my cards',
-  'Send S$25 to Alex Tan',
+  'Summarise my notifications',
 ];
 
 function requestHistory(messages: Message[]): ChatRequest['messages'] {
@@ -60,6 +65,7 @@ function requestHistory(messages: Message[]): ChatRequest['messages'] {
 export default function ChatModal({
   visible,
   onClose,
+  onDismiss,
   balanceCents,
   frozen,
   onAction,
@@ -67,6 +73,7 @@ export default function ChatModal({
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
+  const { savingsGoal, notifications } = useBank();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -171,7 +178,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications });
   }
 
   function retryLastMessage() {
@@ -180,6 +187,8 @@ export default function ChatModal({
       ...failedRequest.request,
       balanceCents,
       frozen,
+      savingsGoal,
+      notifications,
     });
   }
 
@@ -210,6 +219,7 @@ export default function ChatModal({
       transparent
       animationType="fade"
       onRequestClose={closeChat}
+      onDismiss={onDismiss}
       presentationStyle="overFullScreen"
     >
       <SafeAreaProvider style={styles.overlay}>

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import type { TransferPayload } from '../lib/banking';
 import type { CriticalAction } from '../lib/agent';
 import { createApprovalController, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
+import { DEFAULT_SAVINGS_GOAL, INITIAL_NOTIFICATIONS, isSavingsGoalUpdate, type BankNotification, type SavingsGoal, type SavingsGoalUpdate } from '../lib/demoData';
 
 export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline'; color: string; background: string };
 const initialTransactions: Transaction[] = [
@@ -14,6 +15,8 @@ const initialTransactions: Transaction[] = [
 type BankState = {
   balanceCents: number; transactions: Transaction[]; hidden: boolean; setHidden: (value: boolean) => void;
   frozen: boolean; setFrozen: (value: boolean) => void; transfer: (value: TransferPayload) => boolean;
+  savingsGoal: SavingsGoal; updateSavingsGoal: (value: SavingsGoalUpdate) => boolean;
+  notifications: BankNotification[]; markNotificationsRead: () => void;
   pendingAction: PendingAction | null; lastActionResult: ActionResult | null;
   proposeAction: (action: CriticalAction) => PendingAction | null;
   approveAction: (id: string) => ActionResult; rejectAction: (id: string) => ActionResult;
@@ -27,6 +30,14 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const [transactions, setTransactions] = useState(initialTransactions);
   const [hidden, setHidden] = useState(false);
   const [frozen, setFrozen] = useState(false);
+  const [savingsGoal, setSavingsGoal] = useState<SavingsGoal>(() => ({ ...DEFAULT_SAVINGS_GOAL }));
+  const [notifications, setNotifications] = useState(() => INITIAL_NOTIFICATIONS.map(notification => ({ ...notification })));
+  const updateSavingsGoal = (value: SavingsGoalUpdate) => {
+    if (!isSavingsGoalUpdate(value)) return false;
+    setSavingsGoal(previous => ({ ...previous, name: value.name, targetCents: value.targetCents }));
+    return true;
+  };
+  const markNotificationsRead = () => setNotifications(previous => previous.map(notification => ({ ...notification, read: true })));
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
   const transfer = (value: TransferPayload) => {
@@ -71,7 +82,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     }, Math.max(0, pendingAction.expiresAt - Date.now()));
     return () => clearTimeout(timeout);
   }, [pendingAction]);
-  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction }}>{children}</BankContext.Provider>;
+  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction }}>{children}</BankContext.Provider>;
 }
 
 export function useBank() {

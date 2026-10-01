@@ -50,7 +50,7 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
   const unavailable = (id: string) => result(id, 'failed', 'This request is no longer awaiting approval. Nothing was changed.');
 
   const propose = (value: unknown): PendingAction | null => {
-    if (!isAgentAction(value) || value.type === 'open_page') return null;
+    if (!isAgentAction(value) || (value.type !== 'prepare_transfer' && value.type !== 'prepare_card_change')) return null;
     let action: CriticalAction;
     if (value.type === 'prepare_transfer') {
       const transfer = validateTransferPayload(value.transfer, dependencies.getBalanceCents());

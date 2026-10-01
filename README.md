@@ -31,10 +31,13 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 4. Enter an amount, review it, and confirm. A receipt appears; the balance and recent activity update immediately.
 5. Open **Ask digi**. Ask “What is my balance?” or “Open my activity.” The assistant can answer questions and open supported pages or menus. Your conversation stays available when you reopen chat after navigating.
 6. Ask “Transfer SGD 12.34 to Alex Tan, account 025183746, for lunch.” A separate approval screen shows the exact amount, recipient, account, source, and note. Approve it to update the demo balance, or reject/dismiss it to leave the account unchanged. The result is also recorded in chat.
-7. Ask “Freeze my card.” Review the card and target status on the separate approval screen. The card controls under **My cards** use the same approval screen.
+7. Ask “Freeze my card,” approve it, then ask “Unfreeze my card.” Review the card and target status on the separate approval screen each time. The card controls under **My cards** use the same approval screen.
 8. In chat, tap the microphone, allow microphone access, speak, and stop recording. Review or edit the resulting text, then send it. Saying “approve” never replaces the separate approval button.
 9. Open **Activity** to search by recipient or category and filter money in/out.
 10. Use the eye icon to hide or reveal dashboard balances.
+11. Ask “Open Help and Support” or “Open Settings” to open the corresponding dialog.
+12. Choose **Edit savings goal** on the overview to change its name or target. You can also ask “Change my savings goal target to SGD 7,500” in chat. The dashboard updates immediately; the saved amount and account balance stay the same.
+13. Ask “Summarise my notifications” for a summary directly in chat. This does not open the notification panel or mark anything as read. “Read my unread notifications” limits the summary to unread items.
 
 ## Included
 
@@ -44,15 +47,17 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Integer-cent arithmetic, a review step, a guarded confirmation, and a demo receipt.
 - GLM 5.3 (Thinking) chat through a server-only NanoGPT API endpoint, with loading, retry, conversation history across menus, and a new-chat control.
 - Validated agent actions for opening pages, preparing transfers, and preparing card freeze/unfreeze requests.
+- Editable savings goal name and target shared by the dashboard and chat, with validated amounts and live progress.
+- Notification summaries in chat use the same notification records as the bell, without opening it or marking items read.
 - Separate approval and receipt screens for agent-requested transfers and card changes, with cancellation, expiry, and one-time execution.
 - Microphone input through Expo Audio and server-side transcription using the same NanoGPT key. Transcripts become editable drafts.
 - Notification, account detail, help, and preferences dialogs with sample information.
 
-Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, and sample card status to NanoGPT. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. The savings goal is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
+Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, sample card status, savings goal, and notification records to NanoGPT when model interpretation is needed. Common explicit navigation, freeze/unfreeze and notification-summary commands are resolved by the app server without a provider call. Voice input also sends the recording to NanoGPT for transcription. Chat history persists across pages within the current app session; **Start a new chat** clears it. Savings goal edits last for the app session and do not move money; the saved amount is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
 
 ## Agent actions and approval
 
-The model receives three allowlisted tools: `open_page`, `prepare_transfer`, and `prepare_card_change`. Basic questions can be answered without a tool. `open_page` opens supported menus immediately. The two critical tools only create a pending request; neither transfers money nor changes the card. Unknown actions, extra action fields, invalid destinations, and malformed transfer details are rejected.
+The model receives five allowlisted tools: `open_page`, `prepare_transfer`, `prepare_card_change`, `update_savings_goal`, and `summarize_notifications`. Basic questions can be answered without a tool. `open_page` opens supported menus, including Help & support (`help`) and Settings (`preferences`). `update_savings_goal` edits only the goal name and target, while `summarize_notifications` returns text without a navigation action. The two critical tools only create a pending request; neither transfers money nor changes the card. Unknown actions, extra action fields, invalid destinations, and malformed amounts are rejected. Common whole-message commands also have a narrow deterministic path; negated, hypothetical, explanatory, and compound commands fall back to the model. On iOS, chat navigation waits for the chat modal to finish dismissing before opening the destination.
 
 Critical requests open a review screen outside the AI conversation. Each request has a copied, frozen snapshot, a unique local ID, and a five-minute expiry. Only the screen's approval handler can execute the request through the app flow. It consumes the ID before mutation, checks the current balance again, and records completion or failure. Rejected, dismissed, expired, already-used, and superseded requests cannot execute. A typed or spoken confirmation inside chat does not approve a request.
 

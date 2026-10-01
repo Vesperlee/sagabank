@@ -1,4 +1,5 @@
 import type { TransferPayload } from './banking';
+import { isSavingsGoalUpdate, type SavingsGoalUpdate } from './demoData';
 
 export const AGENT_PAGES = [
   'overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings',
@@ -6,13 +7,14 @@ export const AGENT_PAGES = [
 
 export type AgentPage = typeof AGENT_PAGES[number];
 
-/** The agent can navigate or prepare a request. Approval and execution are never agent capabilities. */
+/** Savings metadata can be edited; transfers and card changes always require approval. */
 export type AgentAction =
   | { type: 'open_page'; page: AgentPage }
+  | { type: 'update_savings_goal'; goal: SavingsGoalUpdate }
   | { type: 'prepare_transfer'; transfer: TransferPayload }
   | { type: 'prepare_card_change'; frozen: boolean };
 
-export type CriticalAction = Exclude<AgentAction, { type: 'open_page' }>;
+export type CriticalAction = Extract<AgentAction, { type: 'prepare_transfer' | 'prepare_card_change' }>;
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -29,6 +31,9 @@ export function isAgentAction(value: unknown): value is AgentAction {
   }
   if (action.type === 'prepare_card_change') {
     return hasExactKeys(action, ['type', 'frozen']) && typeof action.frozen === 'boolean';
+  }
+  if (action.type === 'update_savings_goal') {
+    return hasExactKeys(action, ['type', 'goal']) && isSavingsGoalUpdate(action.goal);
   }
   if (action.type !== 'prepare_transfer' || !hasExactKeys(action, ['type', 'transfer'])) return false;
   const transfer = action.transfer;

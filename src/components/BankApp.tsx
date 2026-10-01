@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Modal, TextInput, useWindowDimensions, type ViewStyle, type StyleProp } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, ScrollView, Modal, Platform, TextInput, useWindowDimensions, type ViewStyle, type StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, usePathname } from 'expo-router';
@@ -9,7 +9,9 @@ import { formatMoney } from '../lib/banking';
 import TransferModal from './TransferModal';
 import ChatModal from './ChatModal';
 import ActionApprovalModal from './ActionApprovalModal';
+import SavingsGoalModal from './SavingsGoalModal';
 import { isAgentAction, type AgentAction } from '../lib/agent';
+import { savingsGoalProgress } from '../lib/demoData';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 const C = { red: '#e52032', ink: '#1c2930', muted: '#78828a', border: '#eceef0', bg: '#f7f8fa', pink: '#fff0f1', green: '#278368' };
@@ -33,10 +35,29 @@ export default function BankApp() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  const [savingsOpen, setSavingsOpen] = useState(false);
   const [info, setInfo] = useState<{ title: string; body: string; icon: IconName } | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
-  const [hasNotification, setHasNotification] = useState(true);
+  const hasNotification = bank.notifications.some(notification => !notification.read);
+  const goalProgress = savingsGoalProgress(bank.savingsGoal);
+  const afterChatDismiss = useRef<(() => void) | null>(null);
+  const finishChatDismiss = useCallback(() => {
+    const action = afterChatDismiss.current;
+    afterChatDismiss.current = null;
+    action?.();
+  }, []);
+  useEffect(() => {
+    if (chatOpen || Platform.OS === 'ios' || !afterChatDismiss.current) return;
+    // iOS uses Modal.onDismiss; Android needs its closing animation to finish first.
+    const timeout = setTimeout(finishChatDismiss, Platform.OS === 'android' ? 350 : 0);
+    return () => clearTimeout(timeout);
+  }, [chatOpen, finishChatDismiss]);
+  const closeChatAndRun = (action: () => void) => {
+    if (!chatOpen) { action(); return; }
+    afterChatDismiss.current = action;
+    setChatOpen(false);
+  };
   const openInfo = (title: string, body: string, icon: IconName = 'information-circle-outline') => setInfo({ title, body, icon });
   const money = (cents: number) => bank.hidden ? '••••••' : formatMoney(cents);
   const nav = [
@@ -46,14 +67,25 @@ export default function BankApp() {
     { key: 'activity', title: 'Activity', mobile: 'Activity', icon: 'receipt-outline' as IconName, action: () => router.replace('/activity') },
   ];
   const accountInfo = () => openInfo('Your DPS Multiplier account', `Account ending 6821\nCurrency: Singapore dollar (SGD)\nAvailable balance: ${bank.hidden ? 'Hidden' : `SGD ${formatMoney(bank.balanceCents)}`}\n\nThis is a demo account. Transfers update your balance for this session; refreshing the app starts a fresh demo.`, 'wallet-outline');
-  const showNotifications = () => { setHasNotification(false); openInfo('You’re all caught up', 'Salary received\nYour September salary has arrived in your DPS Multiplier account.\n\nA little reminder\nNever share your PIN or one-time password with anyone.\n\nThese are sample notifications for this demo.', 'notifications-outline'); };
+  const showNotifications = () => {
+    bank.markNotificationsRead();
+    const body = bank.notifications.length
+      ? bank.notifications.map(notification => `${notification.title}\n${notification.body}`).join('\n\n')
+      : 'You have no notifications.';
+    openInfo('Notifications', `${body}\n\nThese are sample notifications for this demo.`, 'notifications-outline');
+  };
+  const showHelp = () => openInfo('Help & support', 'Ask digi about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
+  const showSettings = () => openInfo('Settings', `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.`, 'settings-outline');
   const handleAgentAction = (action: AgentAction): { message: string; approvalId?: string } => {
     if (!isAgentAction(action)) return { message: 'This action is not supported. Nothing was changed.' };
+    if (action.type === 'update_savings_goal') {
+      if (!bank.updateSavingsGoal(action.goal)) return { message: 'Your savings goal could not be updated. Check the goal name and target amount, then try again.' };
+      return { message: `Updated your savings goal “${action.goal.name}” to SGD ${formatMoney(action.goal.targetCents)}. Your saved amount remains SGD ${formatMoney(bank.savingsGoal.savedCents)}.` };
+    }
     if (action.type !== 'open_page') {
       const pending = bank.proposeAction(action);
       if (!pending) return { message: 'This action could not be prepared. Check the details and available balance, then try again. Nothing was changed.' };
-      setChatOpen(false);
-      setApprovalOpen(true);
+      closeChatAndRun(() => setApprovalOpen(true));
       return {
         message: action.type === 'prepare_transfer'
           ? `Prepared a demo transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}. Awaiting your approval on the separate review screen. No money has moved.`
@@ -61,18 +93,17 @@ export default function BankApp() {
         approvalId: pending.id,
       };
     }
-    setChatOpen(false);
-    switch (action.page) {
+    closeChatAndRun(() => { switch (action.page) {
       case 'overview': router.replace('/'); break;
       case 'activity': router.replace('/activity'); break;
       case 'cards': router.replace('/cards'); break;
       case 'transfer': setTransferOpen(true); break;
       case 'notifications': showNotifications(); break;
       case 'account': accountInfo(); break;
-      case 'help': openInfo('Here to help', 'Ask digi a question or ask it to open a menu. It can prepare a transfer or card change for you. Review the details and approve or reject on the separate approval screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data.', 'help-buoy-outline'); break;
-      case 'preferences': openInfo('Your preferences', `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.`, 'settings-outline'); break;
-      case 'savings': openInfo('Your next getaway', 'Sample savings goal\nSaved: S$3,600 of S$5,000 (72%)\nStill to go: S$1,400\n\nThis goal is separate from your available demo balance.', 'sunny-outline'); break;
-    }
+      case 'help': showHelp(); break;
+      case 'preferences': showSettings(); break;
+      case 'savings': setSavingsOpen(true); break;
+    } });
     const labels = { overview: 'Overview', activity: 'Activity', cards: 'My cards', transfer: 'Pay & transfer', notifications: 'Notifications', account: 'Account details', help: 'Help & support', preferences: 'Settings', savings: 'Savings goal' };
     return { message: `Opened ${labels[action.page]}.` };
   };
@@ -109,7 +140,7 @@ export default function BankApp() {
       {desktop && <View style={s.sidebar}>
         <View style={s.sidebarLogo}><Logo /></View>
         <View style={s.sideNavigation}><Text style={s.navCaption}>YOUR EVERYDAY BANKING</Text>{nav.map(n => <Button key={n.key} onPress={n.action} style={[s.navItem, page === n.key && s.navActive]}><Icon name={n.icon} size={21} color={page === n.key ? C.red : '#77828a'} /><Text style={[s.navText, page === n.key && { color: C.red, fontWeight: '700' }]}>{n.title}</Text>{page === n.key && <View style={s.activeDot} />}</Button>)}
-        <View style={s.navDivider} /><Button style={s.navItem} onPress={() => openInfo('Here to help', 'Try the digi assistant for help with your balance or a transfer.\n\nFor this demo, you can send money, explore your card, search activity, and hide your balance. AI chat sends your messages and fictional demo balance to NanoGPT. The assistant can open menus and prepare transfers or card changes. Critical actions need your approval on a separate screen.', 'help-buoy-outline')}><Icon name="help-buoy-outline" color={C.muted} size={21} /><Text style={s.navText}>Help & support</Text></Button><Button style={s.navItem} onPress={() => openInfo('Your preferences', `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.`, 'settings-outline')}><Icon name="settings-outline" color={C.muted} size={21} /><Text style={s.navText}>Settings</Text></Button></View>
+        <View style={s.navDivider} /><Button style={s.navItem} onPress={showHelp}><Icon name="help-buoy-outline" color={C.muted} size={21} /><Text style={s.navText}>Help & support</Text></Button><Button style={s.navItem} onPress={showSettings}><Icon name="settings-outline" color={C.muted} size={21} /><Text style={s.navText}>Settings</Text></Button></View>
         <View style={{ flex: 1, minHeight: 26 }} />
         <View style={s.assistantPromo}><View style={s.sparkleBox}><Icon name="sparkles-outline" color={C.red} size={22} /></View><Text style={s.promoTitle}>{'A little help.\nA lot of possibility.'}</Text><Text style={s.promoBody}>Meet your everyday banking assistant.</Text><Button onPress={() => setChatOpen(true)} style={[s.inlineButton, { marginTop: 17 }]}><Text style={s.redLink}>Let’s talk</Text><Icon name="arrow-forward" size={17} color={C.red} /></Button></View>
         <Button style={s.profile} onPress={() => openInfo('Hello, John', 'John Doe\nPersonal banking · Demo profile\n\nYou’re exploring a sample banking experience. No real account is connected.', 'person-circle-outline')}><View style={s.avatar}><Text style={s.avatarText}>JD</Text></View><View style={{ flex: 1 }}><Text style={s.profileName}>John Doe</Text><Text style={s.profileSub}>Personal account</Text></View><Icon name="chevron-forward" size={17} color={C.muted} /></Button>
@@ -152,7 +183,14 @@ export default function BankApp() {
                   <View style={{ marginTop: 22 }}>{renderTransactions()}</View>
                 </View>
                 <View style={[s.secondaryColumn, columns && { flex: 1 }, { gap: 22 }, !columns && { width: '100%', flex: undefined }]}>
-                  <View style={s.panel}><View style={s.between}><Text style={s.panelTitle}>A little closer</Text><View style={s.goalIcon}><Icon name="sunny-outline" size={23} color="#ba8544" /></View></View><Text style={s.goalTitle}>That well-deserved getaway</Text><Text style={s.muted}>Your next chapter starts with a little saving.</Text><View style={[s.between, { marginTop: 24 }]}><Text style={s.goalAmount}>{bank.hidden ? '••••' : 'S$3,600'} <Text style={s.goalOf}>/ S$5,000</Text></Text><Text style={s.goalPercent}>72%</Text></View><View style={s.progressTrack}><View style={s.progressFill} /></View><Button style={[s.inlineButton, { marginTop: 18 }]} onPress={() => openInfo('Your next getaway', 'Sample savings goal\nSaved: S$3,600 of S$5,000 (72%)\nStill to go: S$1,400\n\nPutting aside S$350 each month would get you there in four months. This goal is a sample and is separate from your demo account balance.', 'sunny-outline')}><Text style={s.redLink}>View savings goal</Text><Icon name="arrow-forward" color={C.red} size={16} /></Button></View>
+                  <View style={s.panel}>
+                    <View style={s.between}><Text style={s.panelTitle}>A little closer</Text><View style={s.goalIcon}><Icon name="sunny-outline" size={23} color="#ba8544" /></View></View>
+                    <Text style={s.goalTitle}>{bank.savingsGoal.name}</Text><Text style={s.muted}>Your next chapter starts with a little saving.</Text>
+                    <View style={[s.between, { marginTop: 24, flexWrap: 'wrap' }]}><Text style={s.goalAmount}>{bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.savedCents)}`} <Text style={s.goalOf}>/ {bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.targetCents)}`}</Text></Text><Text style={s.goalPercent}>{bank.hidden ? '••' : `${goalProgress.percent}%`}</Text></View>
+                    <View style={s.progressTrack}><View style={[s.progressFill, { width: bank.hidden ? '0%' : `${goalProgress.percent}%` }]} /></View>
+                    <Text style={[s.muted, { marginTop: 10 }]}>{bank.hidden ? 'Savings amounts hidden' : goalProgress.remainingCents === 0 ? 'Goal reached!' : `S$${formatMoney(goalProgress.remainingCents)} still to go`}</Text>
+                    <Button style={[s.inlineButton, { marginTop: 12, minHeight: 44 }]} onPress={() => setSavingsOpen(true)}><Text style={s.redLink}>Edit savings goal</Text><Icon name="arrow-forward" color={C.red} size={16} /></Button>
+                  </View>
                   <View style={s.insightCard}><View style={s.row}><Icon name="sparkles-outline" size={19} color={C.red} /><Text style={s.insightLabel}>A LITTLE SMARTER</Text></View><Text style={s.insightTitle}>{'Big questions.\nSimple answers.'}</Text><Text style={s.insightBody}>From your balance to your next transfer, digi is here to help.</Text><Button onPress={() => setChatOpen(true)} style={s.assistantButton}><Text style={s.assistantButtonText}>Ask your assistant</Text><Icon name="arrow-forward" color={C.ink} size={17} /></Button></View>
                 </View>
               </View>
@@ -170,8 +208,9 @@ export default function BankApp() {
     </View>
 
     <TransferModal visible={transferOpen} onClose={() => setTransferOpen(false)} balanceCents={bank.balanceCents} onTransfer={bank.transfer} />
-    <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
+    <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
     {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
+    {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}
     <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView><Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
   </SafeAreaView>;
 }

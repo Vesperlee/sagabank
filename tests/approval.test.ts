@@ -32,6 +32,13 @@ test('preparing a critical action does not mutate balance or card status', () =>
   assert.equal(demo.mutations, 0);
 });
 
+test('noncritical savings edits cannot be mistaken for card change approvals', () => {
+  const demo = fixture();
+  assert.equal(demo.controller.propose({ type: 'update_savings_goal', goal: { name: 'Holiday', targetCents: 750000 } }), null);
+  assert.equal(demo.controller.getPending(), null);
+  assert.equal(demo.mutations, 0);
+});
+
 test('approval executes the exact reviewed snapshot only once', () => {
   const demo = fixture();
   const action = transferAction();
