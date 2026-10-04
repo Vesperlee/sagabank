@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -30,46 +30,27 @@ export type BiometricChallengeModalProps = {
 
 type Stage = 'scanning' | 'success' | 'failed';
 
+type StatusStep = { label: string; done: boolean; active: boolean };
+
+const INITIAL_STEPS: StatusStep[] = [
+  { label: 'Challenge generated', done: false, active: false },
+  { label: 'Face ID verification', done: false, active: false },
+  { label: 'Private key derived', done: false, active: false },
+  { label: 'Signature created', done: false, active: false },
+  { label: 'Signature verified', done: false, active: false },
+];
+
 export default function BiometricChallengeModal({ visible, actionLabel, onResult, onClose }: BiometricChallengeModalProps) {
   const { height, width } = useWindowDimensions();
   const { authenticate } = useBiometric();
   const [stage, setStage] = useState<Stage>('scanning');
   const [result, setResult] = useState<BiometricAuthResult | null>(null);
-  const [statusSteps, setStatusSteps] = useState<{ label: string; done: boolean; active: boolean }[]>([
-    { label: 'Challenge generated', done: false, active: false },
-    { label: 'Face ID verification', done: false, active: false },
-    { label: 'Private key derived', done: false, active: false },
-    { label: 'Signature created', done: false, active: false },
-    { label: 'Signature verified', done: false, active: false },
-  ]);
+  const [statusSteps, setStatusSteps] = useState<StatusStep[]>(INITIAL_STEPS);
   const ranRef = useRef(false);
 
-  // Run the biometric cycle when the modal becomes visible.
-  useEffect(() => {
-    if (!visible || ranRef.current) return;
-    ranRef.current = true;
-    void runBiometricCycle();
-  }, [visible]);
-
-  // Reset state when modal is hidden.
-  useEffect(() => {
-    if (!visible) {
-      ranRef.current = false;
-      setStage('scanning');
-      setResult(null);
-      setStatusSteps([
-        { label: 'Challenge generated', done: false, active: false },
-        { label: 'Face ID verification', done: false, active: false },
-        { label: 'Private key derived', done: false, active: false },
-        { label: 'Signature created', done: false, active: false },
-        { label: 'Signature verified', done: false, active: false },
-      ]);
-    }
-  }, [visible]);
-
-  async function runBiometricCycle() {
+  const runBiometricCycle = useCallback(async () => {
     // Animate the status steps for visual feedback of the crypto flow.
-    const steps = [...statusSteps];
+    const steps = [...INITIAL_STEPS];
 
     // Step 1: Challenge generated
     steps[0] = { ...steps[0], active: true };
@@ -129,7 +110,27 @@ export default function BiometricChallengeModal({ visible, actionLabel, onResult
     setTimeout(() => {
       onResult(authResult);
     }, 1200);
-  }
+  }, [authenticate, actionLabel, onResult]);
+
+  // Run the biometric cycle when the modal becomes visible.
+  useEffect(() => {
+    if (!visible || ranRef.current) return;
+    ranRef.current = true;
+    void runBiometricCycle();
+  }, [visible, runBiometricCycle]);
+
+  // Reset state when modal is hidden.
+  useEffect(() => {
+    if (!visible) {
+      ranRef.current = false;
+      // Defer state resets to avoid synchronous setState in effect body.
+      requestAnimationFrame(() => {
+        setStage('scanning');
+        setResult(null);
+        setStatusSteps(INITIAL_STEPS);
+      });
+    }
+  }, [visible]);
 
   const close = () => {
     if (stage === 'scanning') return; // Can't cancel mid-scan

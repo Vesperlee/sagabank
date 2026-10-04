@@ -5,6 +5,8 @@
  * field-by-field against the Planner's normalised draft.
  */
 
+import { z } from 'zod';
+
 export const INTENT_TYPES = [
   'prepare_transfer',
   'prepare_card_change',
@@ -49,8 +51,6 @@ export type PlannerDraft = ValidatorInterpretation;
 /* ------------------------------------------------------------------ */
 /* Zod schemas for request-body validation and LLM structured output   */
 /* ------------------------------------------------------------------ */
-
-import { z } from 'zod';
 
 export const intentTypeSchema = z.enum(INTENT_TYPES);
 
@@ -125,7 +125,7 @@ function convertNode(node: z.ZodTypeAny, seen: Set<string>): object {
   }
 
   if (node instanceof z.ZodString) {
-    const checks = (def.checks as Array<{ kind: string; value?: string | number; regex?: RegExp }> | undefined) ?? [];
+    const checks = (def.checks as { kind: string; value?: string | number; regex?: RegExp }[] | undefined) ?? [];
     const schema: Record<string, unknown> = { type: 'string' };
     for (const check of checks) {
       if (check.kind === 'min' && typeof check.value === 'number') schema.minLength = check.value;
@@ -136,7 +136,7 @@ function convertNode(node: z.ZodTypeAny, seen: Set<string>): object {
   }
 
   if (node instanceof z.ZodNumber) {
-    const checks = (def.checks as Array<{ kind: string; value?: number }> | undefined) ?? [];
+    const checks = (def.checks as { kind: string; value?: number }[] | undefined) ?? [];
     const schema: Record<string, unknown> = { type: 'integer' };
     for (const check of checks) {
       if (check.kind === 'min' && typeof check.value === 'number') schema.minimum = check.value;
