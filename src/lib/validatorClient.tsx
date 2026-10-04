@@ -8,7 +8,7 @@
 // - callValidator() — calls the validator service /validate endpoint
 // - ValidatorVerdict type — the verdict shapes returned by the validator
 
-import React, { createContext, useContext, useRef, useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import type { AgentAction } from './agent';
 
 // ── TEMP_VALIDATOR: env var for the validator service URL ──
@@ -34,9 +34,6 @@ const ValidatorKeyContext = createContext<ValidatorKeyState | null>(null);
 
 export function ValidatorKeyProvider({ children }: { children: React.ReactNode }) {
   const [key, setKey] = useState<string | null>(null);
-  const keyRef = useRef<string | null>(null);
-  // Keep ref in sync for use in non-render closures
-  keyRef.current = key;
   return (
     <ValidatorKeyContext.Provider value={{ key, setKey }}>
       {children}

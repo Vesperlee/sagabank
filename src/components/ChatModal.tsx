@@ -81,10 +81,10 @@ export default function ChatModal({
   const { key: validatorKey, setKey: setValidatorKey } = useValidatorKey();
   const [keyGateVisible, setKeyGateVisible] = useState(false);
   const [pendingValidation, setPendingValidation] = useState<{ action: AgentAction; transcript: string; userId: number } | null>(null);
-  const [validatorFreeze, setValidatorFreeze] = useState<ValidatorResult | null>(null);
+  const [, setValidatorFreeze] = useState<ValidatorResult | null>(null);
   const [validating, setValidating] = useState(false);
   const pendingValidationRef = useRef<typeof pendingValidation>(null);
-  pendingValidationRef.current = pendingValidation;
+  useEffect(() => { pendingValidationRef.current = pendingValidation; }, [pendingValidation]);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);

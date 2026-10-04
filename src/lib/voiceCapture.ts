@@ -2,9 +2,7 @@ export type VoicePhase = 'idle' | 'preparing' | 'recording' | 'transcribing' | '
 export type VoiceState = { phase: VoicePhase; seconds: number; error: string };
 export const INITIAL_VOICE_STATE: VoiceState = { phase: 'idle', seconds: 0, error: '' };
 
-export class VoiceInputError extends Error {
-  constructor(message: string) { super(message); }
-}
+export class VoiceInputError extends Error {}
 
 type VoiceOptions = {
   active: boolean;
