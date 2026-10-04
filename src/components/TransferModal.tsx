@@ -6,6 +6,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, validateTransfer, type TransferDraft, type TransferErrors, type TransferPayload } from '../lib/banking';
+import BiometricChallengeModal from './BiometricChallengeModal';
+import type { BiometricAuthResult } from '../lib/biometricCrypto';
 
 type TransferModalProps = {
   visible: boolean;
@@ -39,6 +41,10 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
   const accountRef = useRef<TextInput>(null);
   const amountRef = useRef<TextInput>(null);
   const noteRef = useRef<TextInput>(null);
+  // ── Biometric challenge state ──
+  const [bioVisible, setBioVisible] = useState(false);
+  const [bioError, setBioError] = useState<string | null>(null);
+  const pendingTransferRef = useRef<TransferPayload | null>(null);
 
   const updateField = (key: keyof TransferDraft, value: string) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
@@ -58,9 +64,11 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
     setErrors({});
     setReviewed(result.transfer);
     setStage('review');
+    setBioError(null);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
+  // ── Trigger Face ID before executing the transfer ──
   const confirmTransfer = () => {
     if (confirming.current || !reviewed) return;
     const result = validateTransfer(draft, balanceCents);
@@ -69,9 +77,30 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
       setStage('form');
       return;
     }
+    // Store the validated transfer and trigger the biometric challenge.
+    pendingTransferRef.current = result.transfer;
+    setBioError(null);
+    setBioVisible(true);
+  };
+
+  // ── Called after the biometric challenge completes ──
+  const onBiometricResult = (bioResult: BiometricAuthResult) => {
+    setBioVisible(false);
+    const transfer = pendingTransferRef.current;
+    if (!transfer) return;
+
+    if (!bioResult.success) {
+      // Face ID failed or signature mismatch — deny the transfer.
+      setBioError(bioResult.reason);
+      pendingTransferRef.current = null;
+      confirming.current = false;
+      return;
+    }
+
+    // Signature verified — proceed with the transfer.
     confirming.current = true;
     try {
-      if (!onTransfer(result.transfer)) {
+      if (!onTransfer(transfer)) {
         setErrors({ amount: 'Your balance changed. Please check the amount and try again.' });
         setStage('form');
         confirming.current = false;
@@ -88,6 +117,8 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
       setErrors({ amount: 'We couldn’t complete this demo transfer. Please try again.' });
       setStage('form');
       confirming.current = false;
+    } finally {
+      pendingTransferRef.current = null;
     }
   };
 
@@ -200,8 +231,18 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
                   <Detail label="Total" value={'SGD ' + formatMoney(reviewed.amountCents)} bold />
                 </View>
                 <View style={styles.infoBox}><Ionicons name="information-circle-outline" size={20} color="#737d83" /><Text style={styles.infoText}>This is a demo transfer. Your sample account balance and activity will update.</Text></View>
+                {bioError && (
+                  <View style={styles.bioErrorBox}>
+                    <Ionicons name="alert-circle-outline" size={16} color="#e52032" />
+                    <Text style={styles.bioErrorText}>{bioError}</Text>
+                  </View>
+                )}
+                <View style={styles.bioShieldNote}>
+                  <Ionicons name="scan-outline" size={14} color="#8b9499" />
+                  <Text style={styles.bioShieldText}>Face ID will verify your identity before the transfer is sent.</Text>
+                </View>
                 <Pressable accessibilityRole="button" onPress={confirmTransfer} style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-                  <Ionicons name="lock-closed-outline" size={17} color="#ffffff" /><Text style={styles.primaryText}>Confirm transfer</Text>
+                  <Ionicons name="scan-outline" size={17} color="#ffffff" /><Text style={styles.primaryText}>Confirm & verify Face ID</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" onPress={() => setStage('form')} style={styles.secondaryButton}><Text style={styles.secondaryText}>Edit details</Text></Pressable>
               </>
@@ -232,6 +273,15 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
       </KeyboardAvoidingView>
       </SafeAreaView>
       </SafeAreaProvider>
+      {/* ── Biometric challenge modal ── */}
+      {reviewed && (
+        <BiometricChallengeModal
+          visible={bioVisible}
+          actionLabel={`transfer SGD ${formatMoney(reviewed.amountCents)} to ${reviewed.recipient}`}
+          onResult={onBiometricResult}
+          onClose={() => { setBioVisible(false); pendingTransferRef.current = null; }}
+        />
+      )}
     </Modal>
   );
 }
@@ -314,4 +364,8 @@ const styles = StyleSheet.create({
   successSubtitle: { fontSize: 12, color: '#8a949b', marginTop: 8, marginBottom: 15, textAlign: 'center', lineHeight: 18 },
   successRecipient: { fontSize: 13, color: '#76828a', marginTop: 6 },
   successText: { color: '#39946d', fontWeight: '600' },
+  bioErrorBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#fff0f1', borderRadius: 10, padding: 12, marginBottom: 10 },
+  bioErrorText: { fontSize: 11, color: '#c8242f', lineHeight: 17, flex: 1 },
+  bioShieldNote: { flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  bioShieldText: { fontSize: 10, color: '#8b9499', fontWeight: '500' },
 });

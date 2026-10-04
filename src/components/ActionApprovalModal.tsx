@@ -5,6 +5,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useBank } from '../context/BankContext';
 import { formatMoney } from '../lib/banking';
 import type { ActionResult } from '../lib/approval';
+import BiometricChallengeModal from './BiometricChallengeModal';
+import type { BiometricAuthResult } from '../lib/biometricCrypto';
 
 /** Mounted by BankApp outside the chat so chat text can never approve an action. */
 export default function ActionApprovalModal({ onClose }: { onClose: () => void }) {
@@ -14,6 +16,10 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
   const [request] = useState(bank.pendingAction);
   const [localResult, setLocalResult] = useState<ActionResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // ── Biometric challenge state ──
+  const [bioVisible, setBioVisible] = useState(false);
+  const [bioPendingApprove, setBioPendingApprove] = useState(false);
+  const [bioError, setBioError] = useState<string | null>(null);
   const result = localResult ?? (bank.lastActionResult?.id === request?.id ? bank.lastActionResult : null);
   const expired = !!request && now >= request.expiresAt;
   const canApprove = !!request && !result && !expired && bank.pendingAction?.id === request.id;
@@ -87,11 +93,23 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
 
                 {request && <Text style={styles.reference}>Reference: {request.id}</Text>}
                 {!result && request && <Text style={styles.expiry}>{expired ? 'This approval has expired.' : `Expires in ${Math.floor(secondsLeft / 60)}:${(secondsLeft % 60).toString().padStart(2, '0')}. Closing this screen rejects the request.`}</Text>}
+                {bioError && !result && (
+                  <View style={styles.bioErrorBox}>
+                    <Ionicons name="alert-circle-outline" size={16} color="#e52032" />
+                    <Text style={styles.bioErrorText}>{bioError}</Text>
+                  </View>
+                )}
+                {!result && request && (
+                  <View style={styles.bioShield}>
+                    <Ionicons name="scan-outline" size={14} color="#8b9499" />
+                    <Text style={styles.bioShieldText}>Face ID verification required before approval</Text>
+                  </View>
+                )}
                 {result || !request ? (
                   <Pressable onPress={close} accessibilityRole="button" style={styles.primary}><Text style={styles.primaryText}>Done</Text></Pressable>
                 ) : <>
-                  <Pressable disabled={!canApprove} accessibilityRole="button" accessibilityState={{ disabled: !canApprove }} onPress={() => setLocalResult(bank.approveAction(request.id))} style={[styles.primary, !canApprove && styles.disabled]}>
-                    <Ionicons name="checkmark" size={19} color="#ffffff" /><Text style={styles.primaryText}>{transfer ? 'Approve transfer' : 'Approve card change'}</Text>
+                  <Pressable disabled={!canApprove} accessibilityRole="button" accessibilityState={{ disabled: !canApprove }} onPress={() => { setBioError(null); setBioPendingApprove(true); setBioVisible(true); }} style={[styles.primary, !canApprove && styles.disabled]}>
+                    <Ionicons name="scan-outline" size={19} color="#ffffff" /><Text style={styles.primaryText}>{transfer ? 'Verify Face ID & approve' : 'Verify Face ID & approve'}</Text>
                   </Pressable>
                   <Pressable onPress={() => setLocalResult(bank.rejectAction(request.id))} accessibilityRole="button" style={styles.secondary}><Text style={styles.secondaryText}>Reject request</Text></Pressable>
                 </>}
@@ -101,6 +119,24 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
           </View>
         </SafeAreaView>
       </SafeAreaProvider>
+      {/* ── Biometric challenge modal ── */}
+      <BiometricChallengeModal
+        visible={bioVisible}
+        actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : 'approve card change'}
+        onResult={(bioResult: BiometricAuthResult) => {
+          setBioVisible(false);
+          if (bioResult.success && bioPendingApprove && request) {
+            // Signature verified — proceed with the approved action.
+            setLocalResult(bank.approveAction(request.id));
+            setBioPendingApprove(false);
+          } else {
+            // Face ID failed or signature mismatch — deny the transfer.
+            setBioError(bioResult.reason);
+            setBioPendingApprove(false);
+          }
+        }}
+        onClose={() => { setBioVisible(false); setBioPendingApprove(false); }}
+      />
     </Modal>
   );
 }
@@ -144,4 +180,8 @@ const styles = StyleSheet.create({
   secondary: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 7 },
   secondaryText: { color: '#69767f', fontSize: 12, fontWeight: '600' },
   demoNote: { color: '#90989d', fontSize: 10, textAlign: 'center', marginTop: 17, lineHeight: 16 },
+  bioErrorBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#fff0f1', borderRadius: 10, padding: 12, marginTop: 10, marginBottom: 4 },
+  bioErrorText: { fontSize: 11, color: '#c8242f', lineHeight: 17, flex: 1 },
+  bioShield: { flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', marginTop: 14, marginBottom: 4 },
+  bioShieldText: { fontSize: 10, color: '#8b9499', fontWeight: '500' },
 });

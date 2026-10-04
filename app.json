@@ -44,6 +44,12 @@
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow digi to verify your Face ID for secure transactions."
+        }
       ]
     ],
     "extra": {
