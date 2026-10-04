@@ -107,6 +107,7 @@ export async function independentlyInterpret(
 
   const completion = await client.chat.completions.create({
     model,
+    temperature: 0,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: transcript },

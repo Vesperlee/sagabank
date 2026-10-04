@@ -322,6 +322,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         signal: controller.signal,
         body: JSON.stringify({
           model: MODEL,
+          temperature: 0,
           max_tokens: 1000,
           tools: AGENT_TOOLS,
           tool_choice: 'auto',

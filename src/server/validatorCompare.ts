@@ -53,6 +53,33 @@ function stringMatch(a: string, b: string): boolean {
   return normaliseString(a) === normaliseString(b);
 }
 
+/**
+ * Compare recipient names with partial-match tolerance.
+ *
+ * If the account numbers match exactly, treat the name as a match whenever
+ * one normalised name is a substring of the other (e.g. "alex" is contained
+ * in "alex tan"). If the accounts don't match (or are empty), fall back to
+ * exact name match — the account field check will separately report its own
+ * mismatch. No LLM judgment — purely deterministic.
+ */
+function recipientMatch(
+  plannerName: string,
+  validatorName: string,
+  plannerAccount: string,
+  validatorAccount: string,
+): boolean {
+  const pn = normaliseString(plannerName);
+  const vn = normaliseString(validatorName);
+  const pa = normaliseString(plannerAccount);
+  const va = normaliseString(validatorAccount);
+
+  if (pa === va && pa !== '') {
+    return pn === vn || pn.includes(vn) || vn.includes(pn);
+  }
+
+  return pn === vn;
+}
+
 function amountMatch(a: number, b: number): boolean {
   return a === b;
 }
@@ -110,7 +137,7 @@ function compareTransferFields(
   }
 
   const comparisons: FieldComparison[] = [
-    { field: 'recipient', plannerValue: pt.recipient, validatorValue: vt.recipient, match: stringMatch(pt.recipient, vt.recipient) },
+    { field: 'recipient', plannerValue: pt.recipient, validatorValue: vt.recipient, match: recipientMatch(pt.recipient, vt.recipient, pt.account, vt.account) },
     { field: 'account', plannerValue: pt.account, validatorValue: vt.account, match: stringMatch(pt.account, vt.account) },
     { field: 'amountCents', plannerValue: pt.amountCents, validatorValue: vt.amountCents, match: amountMatch(pt.amountCents, vt.amountCents) },
     { field: 'note', plannerValue: pt.note, validatorValue: vt.note, match: stringMatch(pt.note, vt.note) },
