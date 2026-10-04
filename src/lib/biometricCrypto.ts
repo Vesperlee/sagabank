@@ -54,7 +54,7 @@ const KEY_DERIVATION_INFO = 'digibank-biometric-v1';
 // ── Encoding helpers ─────────────────────────────────────────────────────
 
 /** Convert an ArrayBuffer to a base64url string (no padding). */
-export function bufferToBase64url(buffer: ArrayBuffer): string {
+export function bufferToBase64url(buffer: ArrayBuffer | ArrayBufferLike): string {
   const bytes = new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -71,7 +71,7 @@ export function base64urlToBuffer(value: string): ArrayBuffer {
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return bytes.buffer;
+  return bytes.buffer as ArrayBuffer;
 }
 
 /** Generate cryptographically-secure random bytes. */
@@ -90,7 +90,7 @@ let challengeSequence = 0;
  * The challenge is a random nonce bound to a short expiry window.
  */
 export function generateChallenge(now: number = Date.now()): Challenge {
-  const nonce = bufferToBase64url(randomBytes(32).buffer);
+  const nonce = bufferToBase64url(randomBytes(32).buffer as ArrayBuffer);
   const createdAt = now;
   challengeSequence++;
   return Object.freeze({
@@ -330,5 +330,5 @@ function constantTimeEqual(a: string, b: string): boolean {
  * gates the call to `deriveKeyPair`.
  */
 export function generateBiometricSecret(): string {
-  return bufferToBase64url(randomBytes(32).buffer);
+  return bufferToBase64url(randomBytes(32).buffer as ArrayBuffer);
 }
