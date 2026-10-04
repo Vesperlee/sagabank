@@ -53,6 +53,21 @@ const suggestions = [
   'Summarise my notifications',
 ];
 
+/** Build a human-readable summary of which fields mismatched, for the freeze message. */
+function formatMismatchSummary(verdict: ValidatorResult): string {
+  if (!verdict.field_checks || verdict.field_checks.length === 0) return '';
+  const mismatches = verdict.field_checks.filter(c => !c.match);
+  if (mismatches.length === 0) return '';
+  const lines = mismatches.map(c => `  • ${c.field}: you said "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
+  return `Mismatched fields:\n${lines.join('\n')}`;
+}
+
+function formatVal(v: unknown): string {
+  if (v === null || v === undefined) return '(none)';
+  if (typeof v === 'string') return v || '(empty)';
+  return String(v);
+}
+
 function requestHistory(messages: Message[]): ChatRequest['messages'] {
   let history = messages
     .filter((message) => message.id !== welcome.id && !message.failed)
@@ -81,7 +96,11 @@ export default function ChatModal({
   const { key: validatorKey, setKey: setValidatorKey } = useValidatorKey();
   const [keyGateVisible, setKeyGateVisible] = useState(false);
   const [pendingValidation, setPendingValidation] = useState<{ action: AgentAction; transcript: string; userId: number } | null>(null);
-  const [, setValidatorFreeze] = useState<ValidatorResult | null>(null);
+  const [validatorFreeze, setValidatorFreeze] = useState<ValidatorResult | null>(null);
+  const [frozenAction, setFrozenAction] = useState<AgentAction | null>(null);
+  const [frozenTranscript, setFrozenTranscript] = useState<string | null>(null);
+  const frozenRef = useRef<{ action: AgentAction; transcript: string } | null>(null);
+  useEffect(() => { frozenRef.current = frozenAction ? { action: frozenAction, transcript: frozenTranscript ?? '' } : null; }, [frozenAction, frozenTranscript]);
   const [validating, setValidating] = useState(false);
   const pendingValidationRef = useRef<typeof pendingValidation>(null);
   useEffect(() => { pendingValidationRef.current = pendingValidation; }, [pendingValidation]);
@@ -184,18 +203,22 @@ export default function ChatModal({
           const verdict = await callValidator(transcript, action, validatorKey);
           setValidating(false);
           if (verdict.verdict !== 'pass') {
-            // Validator froze — show freeze reason to the user
+            // Validator froze — show clarifyingQuestion to the user and hold
+            // the action so the user's next message can re-trigger validation.
             const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
+            const mismatchSummary = formatMismatchSummary(verdict);
             const reply: Message = {
               id: nextId(),
               role: 'assistant',
-              text: `🔒 Validator: ${freezeText}\n\nThe action has been frozen and will not proceed until you confirm.`,
+              text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
             };
             setMessages((current) => [
               ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
               reply,
             ]);
             setValidatorFreeze(verdict);
+            setFrozenAction(action);
+            setFrozenTranscript(transcript);
             return;
           }
         } catch (err) {
@@ -252,7 +275,84 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
+
+    // If there's a frozen action pending clarification, re-run the validator
+    // with the user's clarification appended to the original transcript.
+    const frozenActionState = frozenRef.current;
+    if (frozenActionState && validatorKey) {
+      void revalidateFrozen(userId, text, frozenActionState.action, frozenActionState.transcript, nextMessages);
+      return;
+    }
+    // No frozen action — normal chat flow. Clear any stale freeze state.
+    if (frozenActionState) {
+      setValidatorFreeze(null);
+      setFrozenAction(null);
+      setFrozenTranscript(null);
+    }
     void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications });
+  }
+
+  /**
+   * Re-run the validator with the user's clarification appended to the
+   * original transcript.  If the validator passes, proceed to onAction.
+   * If it still freezes, show the new clarifyingQuestion.
+   */
+  async function revalidateFrozen(userId: number, clarification: string, action: AgentAction, originalTranscript: string, nextMessages: Message[]) {
+    sendingRef.current = true;
+    setIsSending(true);
+    setFailedRequest(null);
+    const key = validatorKey!;
+    const combinedTranscript = `${originalTranscript} — ${clarification}`;
+    setValidating(true);
+    try {
+      const verdict = await callValidator(combinedTranscript, action, key);
+      setValidating(false);
+      if (verdict.verdict === 'pass') {
+        // Validator now agrees — clear freeze and proceed with the action
+        setValidatorFreeze(null);
+        setFrozenAction(null);
+        setFrozenTranscript(null);
+        const result = onAction(action);
+        const reply: Message = {
+          id: nextId(),
+          role: 'assistant',
+          text: result?.message ?? 'Action verified by the validator and prepared for approval.',
+          approvalId: result?.approvalId,
+        };
+        setMessages([...nextMessages, reply]);
+      } else {
+        // Still frozen — show new clarifying question, keep frozen action
+        const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
+        const mismatchSummary = formatMismatchSummary(verdict);
+        const reply: Message = {
+          id: nextId(),
+          role: 'assistant',
+          text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
+        };
+        setMessages((current) => [
+          ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
+          reply,
+        ]);
+        setValidatorFreeze(verdict);
+        setFrozenTranscript(combinedTranscript);
+      }
+    } catch (err) {
+      setValidating(false);
+      const errMsg = err instanceof Error ? err.message : 'Unknown error';
+      console.error('[ChatModal] Revalidation failed —', err instanceof Error ? `${errMsg}\n${err.stack}` : String(err));
+      const reply: Message = {
+        id: nextId(),
+        role: 'assistant',
+        text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
+      };
+      setMessages((current) => [
+        ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
+        reply,
+      ]);
+    } finally {
+      sendingRef.current = false;
+      setIsSending(false);
+    }
   }
 
   function retryLastMessage() {
@@ -301,16 +401,19 @@ export default function ChatModal({
       setValidating(false);
       if (verdict.verdict !== 'pass') {
         const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
+        const mismatchSummary = formatMismatchSummary(verdict);
         const reply: Message = {
           id: nextId(),
           role: 'assistant',
-          text: `🔒 Validator: ${freezeText}\n\nThe action has been frozen and will not proceed until you confirm.`,
+          text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
         };
         setMessages((current) => [
           ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
           reply,
         ]);
         setValidatorFreeze(verdict);
+        setFrozenAction(pending.action);
+        setFrozenTranscript(pending.transcript);
         return;
       }
       // Validator passed — proceed with the action
@@ -502,7 +605,7 @@ export default function ChatModal({
                   <TextInput
                     value={draft}
                     onChangeText={setDraft}
-                    placeholder="Ask about your banking…"
+                    placeholder={validatorFreeze ? 'Reply with the correct details…' : 'Ask about your banking…'}
                     placeholderTextColor="#8b949a"
                     accessibilityLabel="Message digi assistant"
                     style={styles.input}
