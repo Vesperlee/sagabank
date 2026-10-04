@@ -164,9 +164,11 @@ export default function ChatModal({
       const isCritical = action?.type === 'prepare_transfer' || action?.type === 'prepare_card_change';
 
       if (action && isCritical) {
-        // Extract the user's transcript (last user message in this request)
-        const lastUserMsg = request.messages.filter(m => m.role === 'user').at(-1);
-        const transcript = lastUserMsg ? lastUserMsg.content : text;
+        // Extract the user's transcript (the raw text the user typed for this
+        // turn — NOT request.messages' last user entry, which the server appends
+        // CURRENT DEMO DATA to for prompt caching. The validator must see only
+        // what the user actually said.)
+        const transcript = text;
 
         // If no key yet, show the API key gate and hold the action
         if (!validatorKey) {
