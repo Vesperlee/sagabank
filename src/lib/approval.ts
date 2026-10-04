@@ -54,7 +54,10 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
     let action: CriticalAction;
     if (value.type === 'prepare_transfer') {
       const transfer = validateTransferPayload(value.transfer, dependencies.getBalanceCents());
-      if (!transfer) return null;
+      if (!transfer) {
+        console.error('[approval] propose — validateTransferPayload returned null for transfer:', JSON.stringify(value.transfer), 'balanceCents:', dependencies.getBalanceCents());
+        return null;
+      }
       action = Object.freeze({ type: 'prepare_transfer', transfer: Object.freeze(transfer) });
     } else {
       action = Object.freeze({ type: 'prepare_card_change', frozen: value.frozen });
@@ -96,19 +99,24 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
       } else {
         lastResult = result(id, 'failed', 'This request is invalid. Nothing was changed.');
       }
-    } catch {
+    } catch (approveErr) {
       // Never report completion when a mutation failed, and never retry an
       // already-consumed action automatically.
+      console.error('[approval] approve — caught error:', approveErr instanceof Error ? `${approveErr.message}\n${approveErr.stack}` : String(approveErr));
       lastResult = result(id, 'failed', 'The demo action could not be completed. Check your account before preparing another request.');
     }
     return lastResult;
   };
 
   const reject = (id: string): ActionResult => {
-    if (!pending || pending.id !== id) return unavailable(id);
+    if (!pending || pending.id !== id) {
+      console.warn('[approval] reject — no pending action matching id:', id, 'pending:', pending?.id ?? 'none');
+      return unavailable(id);
+    }
     const expired = expire(id);
     if (expired) return expired;
     pending = null;
+    console.warn('[approval] reject — action rejected:', id);
     lastResult = result(id, 'rejected', 'Request rejected. Nothing was changed.');
     return lastResult;
   };

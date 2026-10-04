@@ -451,3 +451,131 @@ test('15 — Partial match: only note mismatches out of 4 transfer fields, field
   assert.ok(passed.some(c => c.field === 'account'));
   assert.ok(passed.some(c => c.field === 'amountCents'));
 });
+
+/* ================================================================== */
+/* 16–20: Recipient-name matching rules + consistency                  */
+/* ================================================================== */
+
+test('16 — Partial name match with matching account: planner "Alex" vs validator "Alex Tan", same account -> pass', async () => {
+  const transcript = 'Transfer fifty dollars to Alex Tan';
+  const planner = transferDraft('Alex', '025183746', 5000, '');
+  const validator: ValidatorInterpretation = {
+    intentType: 'prepare_transfer',
+    transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 5000, note: '' },
+  };
+
+  const result = await runValidation(transcript, planner, validator);
+
+  assert.equal(result.verdict, 'pass');
+
+  const recipientCheck = result.field_checks.find(c => c.field === 'recipient');
+  assert.ok(recipientCheck);
+  assert.equal(recipientCheck!.match, true);
+  assert.equal(recipientCheck!.plannerValue, 'Alex');
+  assert.equal(recipientCheck!.validatorValue, 'Alex Tan');
+});
+
+test('17 — Partial name match with mismatched account: planner "Alex" vs validator "Alex Tan", different accounts -> freeze', async () => {
+  const transcript = 'Transfer fifty dollars to Alex Tan';
+  const planner = transferDraft('Alex', '025183746', 5000, '');
+  const validator: ValidatorInterpretation = {
+    intentType: 'prepare_transfer',
+    transfer: { recipient: 'Alex Tan', account: '038274619', amountCents: 5000, note: '' },
+  };
+
+  const result = await runValidation(transcript, planner, validator);
+
+  assert.equal(result.verdict, 'freeze_discrepancy');
+
+  // Recipient should NOT match because accounts differ — falls back to exact name match
+  const recipientCheck = result.field_checks.find(c => c.field === 'recipient');
+  assert.ok(recipientCheck);
+  assert.equal(recipientCheck!.match, false);
+
+  // Account should also fail
+  const accountCheck = result.field_checks.find(c => c.field === 'account');
+  assert.ok(accountCheck);
+  assert.equal(accountCheck!.match, false);
+});
+
+test('18 — Exact name match: planner "Alex Tan" vs validator "Alex Tan" -> pass', async () => {
+  const transcript = 'Transfer fifty dollars to Alex Tan';
+  const planner = transferDraft('Alex Tan', '025183746', 5000, '');
+  const validator: ValidatorInterpretation = {
+    intentType: 'prepare_transfer',
+    transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 5000, note: '' },
+  };
+
+  const result = await runValidation(transcript, planner, validator);
+
+  assert.equal(result.verdict, 'pass');
+
+  const recipientCheck = result.field_checks.find(c => c.field === 'recipient');
+  assert.ok(recipientCheck);
+  assert.equal(recipientCheck!.match, true);
+  assert.equal(recipientCheck!.plannerValue, 'Alex Tan');
+  assert.equal(recipientCheck!.validatorValue, 'Alex Tan');
+});
+
+test('19 — Completely different name and account: planner "Sarah Lim" vs validator "Alex Tan" -> freeze', async () => {
+  const transcript = 'Transfer fifty dollars to Alex Tan';
+  const planner = transferDraft('Sarah Lim', '038274619', 5000, '');
+  const validator: ValidatorInterpretation = {
+    intentType: 'prepare_transfer',
+    transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 5000, note: '' },
+  };
+
+  const result = await runValidation(transcript, planner, validator);
+
+  assert.equal(result.verdict, 'freeze_discrepancy');
+
+  const recipientCheck = result.field_checks.find(c => c.field === 'recipient');
+  assert.ok(recipientCheck);
+  assert.equal(recipientCheck!.match, false);
+  assert.equal(recipientCheck!.plannerValue, 'Sarah Lim');
+  assert.equal(recipientCheck!.validatorValue, 'Alex Tan');
+
+  const accountCheck = result.field_checks.find(c => c.field === 'account');
+  assert.ok(accountCheck);
+  assert.equal(accountCheck!.match, false);
+  assert.equal(accountCheck!.plannerValue, '038274619');
+  assert.equal(accountCheck!.validatorValue, '025183746');
+});
+
+test('20 — Consistency: 5 identical validation requests produce identical verdicts and field-by-field results', async () => {
+  const transcript = 'Transfer fifty dollars to Alex Tan';
+  const planner = transferDraft('Alex', '025183746', 5000, '');
+  const validatorInterpretation: ValidatorInterpretation = {
+    intentType: 'prepare_transfer',
+    transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 5000, note: '' },
+  };
+
+  const results: ComparisonResult[] = [];
+  for (let i = 0; i < 5; i++) {
+    results.push(await runValidation(transcript, planner, validatorInterpretation));
+  }
+
+  // All 5 verdicts must be identical
+  const verdicts = results.map(r => r.verdict);
+  assert.ok(verdicts.every(v => v === verdicts[0]), `Verdicts not identical: ${JSON.stringify(verdicts)}`);
+  assert.equal(verdicts[0], 'pass');
+
+  // All 5 field_checks arrays must be identical (same fields, same match values, same planner/validator values)
+  const firstChecks = JSON.stringify(results[0].field_checks);
+  for (let i = 1; i < 5; i++) {
+    const ithChecks = JSON.stringify(results[i].field_checks);
+    assert.equal(ithChecks, firstChecks, `Run ${i + 1} field_checks differ from run 1`);
+  }
+
+  // Also assert all 5 fieldComparisons are identical
+  const firstComparisons = JSON.stringify(results[0].fieldComparisons);
+  for (let i = 1; i < 5; i++) {
+    const ithComparisons = JSON.stringify(results[i].fieldComparisons);
+    assert.equal(ithComparisons, firstComparisons, `Run ${i + 1} fieldComparisons differ from run 1`);
+  }
+
+  // Spot-check the expected field-level result
+  const checks = results[0].field_checks;
+  assert.equal(checks.length, 4);
+  assert.ok(checks.every(c => c.match), 'all fields should match in every run');
+});

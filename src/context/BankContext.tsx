@@ -60,6 +60,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   };
   const proposeAction = (action: CriticalAction) => {
     const proposed = getApprovals().propose(action);
+    if (!proposed) console.warn('[BankContext] proposeAction — propose returned null for action:', JSON.stringify(action));
     syncApproval();
     return proposed;
   };

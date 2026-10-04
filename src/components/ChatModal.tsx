@@ -200,6 +200,7 @@ export default function ChatModal({
           setValidating(false);
           // Validator unreachable — freeze for safety
           const errMsg = err instanceof Error ? err.message : 'Unknown error';
+          console.error('[ChatModal] Validator call failed —', err instanceof Error ? `${errMsg}\n${err.stack}` : String(err));
           const reply: Message = {
             id: nextId(),
             role: 'assistant',
@@ -225,9 +226,10 @@ export default function ChatModal({
         ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
         reply,
       ]);
-    } catch {
+    } catch (catchErr) {
       if (requestRef.current !== controller) return;
       if (controller.signal.aborted) failure = 'The assistant took too long to respond. Please try again.';
+      console.error('[ChatModal] requestReply catch —', catchErr instanceof Error ? `${catchErr.message}\n${catchErr.stack}` : String(catchErr));
       setMessages((current) => current.map((message) => message.id === userId ? { ...message, failed: true } : message));
       setFailedRequest({ userId, text, request, error: failure });
     } finally {
