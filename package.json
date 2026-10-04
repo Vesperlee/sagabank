@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
+    "concurrently": "^9.2.4",
     "eslint": "^9.39.5",
     "eslint-config-expo": "~57.0.2",
     "tsx": "^4.23.15",
@@ -40,7 +41,9 @@
     "deploy:web": "npx eas-cli@latest deploy --non-interactive --environment production",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "validator": "cd validator-service && npx tsx src/server.ts",
+    "dev:all": "concurrently -n webapp,validator -c blue,green \"expo start --web\" \"cd validator-service && npx tsx src/server.ts\""
   },
   "private": true
 }

@@ -196,13 +196,14 @@ export default function ChatModal({
             setValidatorFreeze(verdict);
             return;
           }
-        } catch {
+        } catch (err) {
           setValidating(false);
           // Validator unreachable — freeze for safety
+          const errMsg = err instanceof Error ? err.message : 'Unknown error';
           const reply: Message = {
             id: nextId(),
             role: 'assistant',
-            text: '🔒 The independent validator could not be reached. For your security, this action has been frozen and will not proceed.',
+            text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
           };
           setMessages((current) => [
             ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
@@ -320,12 +321,13 @@ export default function ChatModal({
         ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
         reply,
       ]);
-    } catch {
+    } catch (err) {
       setValidating(false);
+      const errMsg = err instanceof Error ? err.message : 'Unknown error';
       const reply: Message = {
         id: nextId(),
         role: 'assistant',
-        text: '🔒 The independent validator could not be reached. For your security, this action has been frozen and will not proceed.',
+        text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
       };
       setMessages((current) => [
         ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),

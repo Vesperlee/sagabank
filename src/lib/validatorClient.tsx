@@ -47,9 +47,41 @@ export function useValidatorKey() {
   return value;
 }
 
+// ── TEMP_VALIDATOR: health check + auto-start ──
+// Checks if the validator service is reachable on /health.
+// Returns true if the service is up, false otherwise.
+async function isValidatorUp(): Promise<boolean> {
+  try {
+    const res = await fetch(`${VALIDATOR_URL}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(2000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// Attempts to start the validator service by calling the /health endpoint
+// a few times with delays, giving it time to boot up if something is
+// spinning it up in the background.
+// In a local dev environment, this relies on the dev:all script having
+// started the validator alongside the webapp.  In production, the
+// validator should already be running.
+async function waitForValidator(maxAttempts = 5): Promise<boolean> {
+  for (let i = 0; i < maxAttempts; i++) {
+    if (await isValidatorUp()) return true;
+    // Wait 1s between attempts (progressive: 1s, 2s, 3s...)
+    await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)));
+  }
+  return false;
+}
+
 // ── TEMP_VALIDATOR: call the validator service ──
 // Sends the transcript + planner draft + user-provided key to the
 // validator's POST /validate endpoint and returns the verdict.
+// If the validator is unreachable, it retries a few times before
+// returning a freeze_discrepancy (validator_unavailable).
 export async function callValidator(
   transcript: string,
   action: AgentAction,
@@ -57,6 +89,19 @@ export async function callValidator(
 ): Promise<ValidatorResult> {
   // Convert webapp AgentAction to the shape the validator expects
   const draft = actionToValidatorDraft(action);
+
+  // Pre-flight: check if the validator service is up
+  const up = await isValidatorUp();
+  if (!up) {
+    // Try waiting for it to come up (maybe it's still booting)
+    const recovered = await waitForValidator(3);
+    if (!recovered) {
+      return {
+        verdict: 'freeze_discrepancy',
+        freezeReason: 'validator_unavailable: The validator service is not running. Start it with "npm run validator" or "npm run dev:all".',
+      };
+    }
+  }
 
   const response = await fetch(`${VALIDATOR_URL}/validate`, {
     method: 'POST',
