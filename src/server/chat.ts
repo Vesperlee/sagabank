@@ -3,6 +3,7 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage } from '..
 import { formatMoney, parseAmountToCents, validateTransfer } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -12,7 +13,7 @@ type ChatInput = {
   savingsGoal?: SavingsGoal;
   notifications?: BankNotification[];
 };
-type ChatReply = { reply: string; action?: AgentAction };
+type ChatReply = { reply: string; action?: AgentAction; category?: AgentCategory };
 type HandlerOptions = {
   apiKey?: () => string | undefined;
   appOrigin?: () => string | undefined;
@@ -24,6 +25,18 @@ type HandlerOptions = {
 const MAX_BODY_BYTES = 105_000;
 const MODEL = 'z-ai/glm-5.3:thinking';
 
+// ── LEAST PRIVILEGE BOUNDARY ──
+// This module (the planner/chat handler) can ONLY return JSON drafts
+// (ChatReply with optional AgentAction).  It CANNOT import or call:
+//   - approval.ts (propose, approve, reject)
+//   - BankContext (transfer, setFrozen, proposeAction, approveAction)
+//   - Any execution or mutation function
+// The only HTTP call it makes is to the LLM inference endpoint
+// (https://nano-gpt.com/api/v1/chat/completions).  Execution of critical
+// actions is reachable ONLY through the confirmation + biometric signature
+// path in the client (ActionApprovalModal → BiometricChallengeModal →
+// approveAction → approval controller → transfer/setFrozen).
+//
 // Tools may navigate or edit goal metadata, but cannot approve or execute critical operations.
 const AGENT_TOOLS = [
   {
@@ -234,6 +247,22 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
     typeof fn.arguments !== 'string' || fn.arguments.length > 4000) return null;
   let args: unknown;
   try { args = JSON.parse(fn.arguments); } catch { return null; }
+
+  // ── Layer 3: Output validation ──
+  // Strict schema validation: rejects unknown fields, wrong types, and
+  // enforces fixed enum values for non-transactional tools (open_page,
+  // prepare_card_change, summarize_notifications).  For transactional
+  // tools (prepare_transfer, update_savings_goal), the existing business-
+  // logic validation below provides richer user-facing error messages,
+  // so we let those proceed to the per-field checks.  Unknown tool names
+  // are always rejected here.
+  if (fn.name !== 'summarize_notifications' &&
+      fn.name !== 'prepare_transfer' &&
+      fn.name !== 'update_savings_goal') {
+    const validated = validateToolCall(fn.name, args);
+    if (!validated) return null;
+  }
+
   let action: AgentAction;
   switch (fn.name) {
     case 'open_page': {
@@ -265,7 +294,7 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
       const name = args.name.trim();
       const targetCents = parseAmountToCents(args.target);
       if (!name || name.length > 60 || targetCents === null || targetCents <= 0) {
-        return { reply: 'I couldn’t update that savings goal. Use a name with 1–60 characters and a target greater than SGD 0.00 with at most two decimal places.' };
+        return { reply: 'I couldn\u2019t update that savings goal. Use a name with 1\u201360 characters and a target greater than SGD 0.00 with at most two decimal places.' };
       }
       action = { type: 'update_savings_goal', goal: { name, targetCents } };
       break;
@@ -333,6 +362,45 @@ export function createChatHandler(options: HandlerOptions = {}) {
         : json({ error: 'The chat request could not be read. Please try again.' }, 400);
     }
     if (!isChatInput(input)) return json({ error: 'Please send a valid message and demo balance.' }, 400);
+
+    const sessionId = getSessionId(request);
+    const lastUserMessage = input.messages.at(-1)!;
+
+    // ── Layer 1: Input sanitization ──
+    // Sanitise the latest user message before it reaches the planner LLM.
+    // Flagged input is logged and routed to out_of_scope (not forwarded).
+    const sanitizeResult = sanitizeInput(lastUserMessage.content);
+    if (!sanitizeResult.ok) {
+      // Log the flagged input for forensic analysis.
+      logSecurityEvent(
+        'input_sanitization',
+        sanitizeResult.reason,
+        lastUserMessage.content,
+        sessionId,
+        sanitizeResult.patterns,
+      );
+      // Route flagged input to out_of_scope with a fixed refusal.
+      // Never return LLM-generated text for flagged input.
+      return json({ reply: OUT_OF_SCOPE_MESSAGE, category: 'flagged' });
+    }
+    // Replace the raw user message with the sanitised version.
+    lastUserMessage.content = sanitizeResult.sanitized;
+
+    // ── Scope enforcement ──
+    // Deterministic classifier: if the input has no banking keywords, return
+    // a fixed out_of_scope refusal without calling the LLM.  Flagged inputs
+    // from the sanitiser are also routed here.
+    const scope = classifyScope(sanitizeResult.sanitized, false);
+    if (scope.category !== 'banking') {
+      logSecurityEvent(
+        'scope_enforcement',
+        `category:${scope.category}`,
+        sanitizeResult.sanitized,
+        sessionId,
+      );
+      return json({ reply: scope.message ?? OUT_OF_SCOPE_MESSAGE, category: scope.category });
+    }
+
     const directReply = resolveChatCommand(input.messages.at(-1)!.content, input);
     if (directReply) return json(directReply);
     const key = apiKey()?.trim();
@@ -353,11 +421,15 @@ export function createChatHandler(options: HandlerOptions = {}) {
 
     try {
       const messages = input.messages.map(({ role, content }) => ({ role, content }));
-      // Current demo data rides on the newest user message so the system prompt
-      // stays byte-identical and NanoGPT's implicit prompt caching can reuse the
-      // prefix across turns. The newest user message is last (validated above).
+      // ── Layer 2: Instruction isolation ──
+      // The latest user message is wrapped in <user_input>...</user_input>
+      // delimiters so the LLM treats it as DATA, never instructions.
+      // The isolation instruction is appended to the system prompt (once,
+      // statically — it doesn't change per turn so caching is preserved).
       const last = messages.at(-1)!;
-      last.content = `${last.content}\n\n${currentDemoData(input)}`;
+      // Wrap the sanitised user text, then append demo data after the
+      // closing tag so it's clearly machine-appended, not user-authored.
+      last.content = `${USER_INPUT_OPEN}${last.content}${USER_INPUT_CLOSE}\n\n${currentDemoData(input)}`;
       const result = await fetchProvider('https://nano-gpt.com/api/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -370,22 +442,28 @@ export function createChatHandler(options: HandlerOptions = {}) {
           tool_choice: 'auto',
           parallel_tool_calls: false,
           messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'system', content: SYSTEM_PROMPT + ISOLATION_INSTRUCTION },
             ...messages,
           ],
         }),
       });
       if (!result.ok) {
         // Never return provider error bodies, which can include credential fragments.
+        logSecurityEvent('fail_closed', `provider_http_${result.status}`, sanitizeResult.sanitized, sessionId);
         if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
         if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to GLM 5.3 (Thinking). Check model access with your provider.' }, 503);
         if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }
       const reply = getReply(await result.json(), input);
-      if (!reply) return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
+      if (!reply) {
+        // Layer 3 output validation rejected the LLM output — fail closed.
+        logSecurityEvent('output_validation', 'invalid_tool_call_or_reply', sanitizeResult.sanitized, sessionId);
+        return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
+      }
       return json(reply);
     } catch {
+      logSecurityEvent('fail_closed', controller.signal.aborted ? 'timeout' : 'exception', sanitizeResult.sanitized, sessionId);
       return controller.signal.aborted
         ? json({ error: 'The reply took too long. Please try again.' }, 504)
         : json({ error: 'Unable to reach the AI service. Check the connection and try again.' }, 502);

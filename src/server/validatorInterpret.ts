@@ -7,11 +7,20 @@
  * CRITICAL: This function never receives the plannerDraft. The draft is
  * deliberately walled off so the Validator forms its own independent
  * opinion without anchor bias.
+ *
+ * ── LEAST PRIVILEGE BOUNDARY ──
+ * This module ONLY returns interpretation data (ValidatorInterpretation[]).
+ * It CANNOT import or call approval.ts, BankContext, or any execution/
+ * mutation function.  The only HTTP call it makes is to the LLM inference
+ * endpoint (https://nano-gpt.com/api/v1).  Execution of critical banking
+ * actions is reachable ONLY through the confirmation + biometric signature
+ * path — never from the validator.
  */
 
 import OpenAI from 'openai';
 import { multiInterpretationSchema, interpretationJsonSchema } from './validatorSchemas';
 import type { ValidatorInterpretation } from './validatorSchemas';
+import { ISOLATION_INSTRUCTION, isolateUntrustedText } from '../lib/security';
 
 const SAVED_RECIPIENTS = [
   { name: 'Alex Tan', account: '025183746' },
@@ -84,8 +93,8 @@ export async function independentlyInterpret(
     model,
     temperature: 0,
     messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: transcript },
+      { role: 'system', content: SYSTEM_PROMPT + ISOLATION_INSTRUCTION },
+      { role: 'user', content: isolateUntrustedText(transcript) },
     ],
     response_format: {
       type: 'json_schema',

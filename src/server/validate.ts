@@ -6,6 +6,14 @@
  * comparison) inside the Expo server runtime, using the same
  * NANOGPT_API_KEY that /api/chat already uses.
  *
+ * ── LEAST PRIVILEGE BOUNDARY ──
+ * This handler ONLY returns verdict JSON (pass/freeze).  It CANNOT import
+ * or call approval.ts, BankContext, or any execution/mutation function.
+ * The only HTTP calls it makes (via independentlyInterpret) are to the LLM
+ * inference endpoint.  Execution of critical banking actions is reachable
+ * ONLY through the confirmation + biometric signature path — never from
+ * the validator.
+ *
  * Request body (JSON):
  *   { "transcript": string, "plannerDraft": PlannerDraft | PlannerDraft[], "validatorApiKey"?: string }
  *

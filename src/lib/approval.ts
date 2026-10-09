@@ -39,6 +39,21 @@ type ApprovalDependencies = {
  * A local demo approval boundary. The model can propose actions, but only the
  * separate approval screen receives access to approve/reject through the UI.
  * This is not a substitute for server-side authorization in a real bank.
+ *
+ * ── LEAST PRIVILEGE BOUNDARY ──
+ * This module is the SOLE entry point for executing critical banking actions
+ * (transfers, card freeze/unfreeze).  The planner (chat.ts) and validator
+ * (validatorInterpret.ts / validate.ts) CANNOT import or call this module —
+ * they only return JSON drafts/verdicts.  Execution is reachable ONLY through
+ * the confirmation + biometric signature path:
+ *
+ *   ChatReply.action → ChatModal → onAction → proposeAction() [stores, no mutation]
+ *     → ActionApprovalModal → BiometricChallengeModal → [signature verified]
+ *     → approveAction(id) → approve() → dependencies.transfer()/setFrozen()
+ *
+ * The `approve` function (below) is the single call site that invokes
+ * `dependencies.transfer()` and `dependencies.setFrozen()`.  It is only
+ * reachable after a biometric signature challenge succeeds.
  */
 export function createApprovalController(dependencies: ApprovalDependencies) {
   const now = dependencies.now ?? Date.now;
@@ -75,6 +90,17 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
     return lastResult;
   };
 
+  /**
+   * SOLE EXECUTION ENTRY POINT for critical banking actions.
+   *
+   * This is the ONLY function in the entire codebase that calls
+   * `dependencies.transfer()` (mutates balance) or
+   * `dependencies.setFrozen()` (mutates card state).
+   *
+   * Reachable ONLY through the confirmation + biometric signature path —
+   * never directly from the planner or validator.  The pending action is
+   * consumed synchronously before any mutation, preventing double-execution.
+   */
   const approve = (id: string): ActionResult => {
     if (!pending || pending.id !== id) return unavailable(id);
     const expired = expire(id);

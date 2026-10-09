@@ -40,6 +40,13 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const markNotificationsRead = () => setNotifications(previous => previous.map(notification => ({ ...notification, read: true })));
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
+  /**
+   * ── LEAST PRIVILEGE: EXECUTION-ONLY ──
+   * This function mutates the demo balance and transaction list.
+   * It is ONLY callable through the approval controller's `approve()`
+   * (after biometric signature).  The planner and validator never
+   * import or call this function directly.
+   */
   const transfer = (value: TransferPayload) => {
     const validated = validateTransferPayload(value, balanceRef.current);
     if (!validated) return false;
