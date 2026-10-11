@@ -7,6 +7,9 @@ import type { transcribeAudio as TranscribeFn } from '../src/server/tencentAsr';
 const testConfig = {
   sdkAppId: '1400000000',
   secretKey: 'test-secret-key',
+  // Real-time ASR signs with the Tencent Cloud API key (TENCENT_CLOUD_SECRET_KEY),
+  // which getTencentConfig() falls back to secretKey for when unset.
+  cloudSecretKey: 'test-cloud-secret-key',
   secretId: 'test-secret-id',
   region: 'ap-singapore',
   ttsVoiceType: '1010',
@@ -46,13 +49,14 @@ async function assertError(response: Response, status: number) {
   assert.ok(body.error.length > 0);
   assert.ok(!body.error.includes(testConfig.secretId));
   assert.ok(!body.error.includes(testConfig.secretKey));
+  assert.ok(!body.error.includes(testConfig.cloudSecretKey));
   return body.error as string;
 }
 
 const mockTranscribe: typeof TranscribeFn = async (audioBuffer, _mime, opts) => {
   assert.ok(audioBuffer.length > 0);
   assert.ok(opts?.sdkAppId);
-  assert.ok(opts?.secretKey);
+  assert.ok(opts?.cloudSecretKey);
   return { text: '  Send Alex $25.  ' };
 };
 
@@ -64,7 +68,8 @@ test('transcribes via Tencent WebSocket ASR, returning only a draft transcript',
       calls += 1;
       assert.ok(audioBuffer.length > 0);
       assert.ok(opts?.sdkAppId === testConfig.sdkAppId);
-      assert.ok(opts?.secretKey === testConfig.secretKey);
+      assert.ok(opts?.secretId === testConfig.secretId);
+      assert.ok(opts?.cloudSecretKey === testConfig.cloudSecretKey);
       assert.ok(opts?.signal instanceof AbortSignal);
       return { text: '  Send Alex $25.  ' };
     },
