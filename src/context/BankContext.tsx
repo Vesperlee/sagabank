@@ -42,7 +42,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const markNotificationsRead = () => setNotifications(previous => previous.map(notification => ({ ...notification, read: true })));
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
-  const transferLogRef = useRef<RecentTransfer[]>([]);
+  const [recentTransfers, setRecentTransfers] = useState<RecentTransfer[]>([]);
   /**
    * ── LEAST PRIVILEGE: EXECUTION-ONLY ──
    * This function mutates the demo balance and transaction list.
@@ -57,7 +57,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     setBalance(balanceRef.current);
     const id = ++sequence.current;
     const now = Date.now();
-    transferLogRef.current = [...transferLogRef.current, { amountCents: validated.amountCents, timestamp: now }];
+    setRecentTransfers(previous => [...previous, { amountCents: validated.amountCents, timestamp: now }]);
     setTransactions(previous => [{ id: `transfer-${id}`, name: validated.recipient, category: validated.note || 'Bank transfer', date: 'Just now', cents: -validated.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
     return true;
   };
@@ -95,7 +95,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     }, Math.max(0, pendingAction.expiresAt - Date.now()));
     return () => clearTimeout(timeout);
   }, [pendingAction]);
-  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction, recentTransfers: transferLogRef.current }}>{children}</BankContext.Provider>;
+  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction, recentTransfers }}>{children}</BankContext.Provider>;
 }
 
 export function useBank() {

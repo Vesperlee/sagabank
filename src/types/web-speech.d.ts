@@ -5,6 +5,8 @@
  * by Chrome, Edge, and Safari.
  */
 
+/* eslint-disable @typescript-eslint/no-redeclare */
+
 interface SpeechRecognitionAlternative {
   readonly transcript: string;
   readonly confidence: number;
@@ -46,13 +48,15 @@ interface SpeechRecognition extends EventTarget {
   onstart: (() => void) | null;
 }
 
-declare var SpeechRecognition: {
+// The interface above describes the instance type; this const describes the
+// constructor.  This is standard TS declaration merging for global APIs.
+declare const SpeechRecognition: {
   prototype: SpeechRecognition;
   new (): SpeechRecognition;
 };
 
-// Vendor-prefixed constructors used as fallbacks.
-declare var webkitSpeechRecognition: {
+// Vendor-prefixed constructor used as fallback.
+declare const webkitSpeechRecognition: {
   prototype: SpeechRecognition;
   new (): SpeechRecognition;
 };
@@ -69,7 +73,7 @@ interface SpeechSynthesisUtterance {
   onerror: ((event: Event) => void) | null;
 }
 
-declare var SpeechSynthesisUtterance: {
+declare const SpeechSynthesisUtterance: {
   prototype: SpeechSynthesisUtterance;
   new (text?: string): SpeechSynthesisUtterance;
 };

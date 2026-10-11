@@ -22,7 +22,7 @@ export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
     return (
       <View style={styles.container}>
         <Text style={styles.unavailable}>
-          Live voice isn't supported in this browser. Try Chrome, Edge, or Safari.
+          Live voice isn&apos;t supported in this browser. Try Chrome, Edge, or Safari.
         </Text>
       </View>
     );
