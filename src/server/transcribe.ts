@@ -131,6 +131,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
         secretKey: config.secretKey,
         region: config.region,
         fetch: fetchProvider,
+        signal: controller.signal,
       });
 
       const text = result.text.trim();

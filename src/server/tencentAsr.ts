@@ -113,6 +113,7 @@ export async function transcribeAudio(
     secretKey: string;
     region: string;
     fetch?: typeof fetch;
+    signal?: AbortSignal;
   },
 ): Promise<TencentAsrResult> {
   const fetchProvider = options.fetch ?? fetch;
@@ -137,6 +138,7 @@ export async function transcribeAudio(
     method: 'POST',
     headers,
     body: payload,
+    signal: options.signal,
   });
 
   if (!response.ok) {
