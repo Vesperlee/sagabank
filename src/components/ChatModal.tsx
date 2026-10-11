@@ -18,7 +18,7 @@ import { isAgentAction, type AgentAction } from '../lib/agent';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
 import { useBank, type RecentTransfer } from '../context/BankContext';
 import type { BankNotification, SavingsGoal } from '../lib/demoData';
-import { useLiveSpeech } from '../lib/useLiveSpeech';
+import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
 import LiveSpeechButton from './LiveSpeechButton';
 
@@ -88,7 +88,7 @@ export default function ChatModal({
   // Live speech: when a final transcript arrives, send it like a normal
   // message. After the reply lands, speak it aloud via TTS.
   const speakReplyRef = useRef(false);
-  const liveSpeech = useLiveSpeech({
+  const liveSpeech = useTencentLiveSpeech({
     onFinalTranscript: (text) => {
       if (speakReplyRef.current) return; // already waiting for a reply
       speakReplyRef.current = true;
