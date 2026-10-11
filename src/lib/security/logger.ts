@@ -48,15 +48,15 @@ export type SecurityEvent = {
  *   - Account numbers (6-18 digit sequences)
  *   - Card numbers (13-19 digit sequences)
  */
-function redactSensitive(text: string): string {
+export function redactSensitive(text: string, maxLength = 500): string {
   let redacted = text;
   // Redact API-key-like patterns: sk- followed by 20+ alphanumeric chars
   redacted = redacted.replace(/sk-[A-Za-z0-9]{20,}/gi, '[REDACTED_KEY]');
   // Redact long digit sequences (6+ digits) that could be account/card numbers
   redacted = redacted.replace(/\d{6,}/g, '[REDACTED_DIGITS]');
   // Truncate to prevent log flooding
-  if (redacted.length > 500) {
-    redacted = redacted.slice(0, 500) + '...[truncated]';
+  if (redacted.length > maxLength) {
+    redacted = redacted.slice(0, maxLength) + '...[truncated]';
   }
   return redacted;
 }
@@ -89,6 +89,35 @@ export function logSecurityEvent(
   // Use console.warn so it goes to stderr in most server runtimes and
   // is visible in log aggregation.  JSON format for structured logging.
   console.warn(JSON.stringify({ level: 'security', ...event }));
+}
+
+/**
+ * Validator event types.  `validator_unavailable` and `validator_mismatch`
+ * are deliberately separate events so log searches (and the UI) never
+ * confuse "the validator could not run" with "the validator ran and
+ * disagreed with the planner".
+ */
+export type ValidatorEventType =
+  | 'validator_llm_call'      // one per LLM call: timing, finish_reason, schema result
+  | 'validator_verified'      // independent reading matches the draft
+  | 'validator_mismatch'      // independent reading DISAGREES with the draft
+  | 'validator_ambiguity'     // transcript genuinely ambiguous
+  | 'validator_injection'     // injection detected in the transcript
+  | 'validator_abnormal'      // deterministic abnormal-pattern freeze
+  | 'validator_denied'        // deterministic hard denial (e.g. > 50% of balance)
+  | 'validator_unavailable';  // could not produce an interpretation (fail closed)
+
+/**
+ * Log a validator event as one JSON line.  Callers must not pass raw
+ * transcripts or API keys; free text goes through `redactSensitive`.
+ */
+export function logValidatorEvent(event: ValidatorEventType, details: Record<string, unknown>): void {
+  const line = { level: 'validator', event, timestamp: new Date().toISOString(), ...details };
+  if (event === 'validator_unavailable' || event === 'validator_mismatch' || event === 'validator_injection') {
+    console.warn(JSON.stringify(line));
+  } else {
+    console.info(JSON.stringify(line));
+  }
 }
 
 /**

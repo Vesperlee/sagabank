@@ -3,8 +3,9 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage } from '..
 import { formatMoney, parseAmountToCents, validateTransfer } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
-import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
-import { independentlyInterpret } from './validatorInterpret';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
+import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
+import { independentlyInterpret, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
 import { compareAndVerdict, checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
 import type { PlannerDraft } from './validatorSchemas';
 
@@ -17,8 +18,18 @@ type ChatInput = {
   notifications?: BankNotification[];
   recentTransfers?: RecentTransfer[];
 };
+/**
+ * What actually happened in validation.  `validator_unavailable` means the
+ * validator could NOT run (fail closed); it is never a judgement about
+ * the draft and is worded and logged differently from `mismatch`.
+ */
+type ValidatorOutcome = 'verified' | 'mismatch' | 'ambiguity' | 'injection' | 'abnormal' | 'denied' | 'validator_unavailable';
+
 type ValidatorResult = {
   verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy' | 'deny';
+  outcome: ValidatorOutcome;
+  /** Set only when outcome is validator_unavailable. */
+  errorKind?: ValidatorErrorKind;
   freezeReason?: string;
   clarifyingQuestion?: string;
   field_checks?: { field: string; match: boolean; plannerValue: unknown; validatorValue: unknown }[];
@@ -332,6 +343,7 @@ async function runValidator(
   if (abnormal.deny) {
     return {
       verdict: 'deny' as const,
+      outcome: 'denied',
       denyReason: abnormal.denyReason,
       ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
     };
@@ -348,16 +360,13 @@ async function runValidator(
       signal: controller.signal,
     });
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.message.includes('timed out'));
-    const reason = isTimeout
-      ? `Validator LLM timed out after 15000ms`
-      : `Validator LLM error: ${errMsg}`;
+    const classified = classifyValidatorError(err, controller.signal);
+    const reason = classified.kind === 'timeout' ? 'Validator LLM timed out after 15000ms' : classified.message;
     return {
       verdict: 'freeze_discrepancy',
+      outcome: 'validator_unavailable',
+      errorKind: classified.kind,
       freezeReason: `validator_unavailable: The independent Validator could not run (${reason}). Transaction frozen — validation must succeed before any action proceeds.`,
-      clarifyingQuestion: 'I was unable to independently verify your request right now. For your security, please confirm: what would you like me to do?',
-      field_checks: [{ field: 'intentType', plannerValue: draft.intentType, validatorValue: null, match: false }],
       ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
     };
   } finally {
@@ -371,6 +380,7 @@ async function runValidator(
   if (result.verdict === 'pass' && abnormal.flagged) {
     return {
       verdict: 'freeze_discrepancy',
+      outcome: 'abnormal',
       freezeReason: `Abnormal transfer pattern detected: ${abnormal.reasons.join(' ')}`,
       clarifyingQuestion: `I've flagged this transfer for security review. ${abnormal.reasons.join(' ')}\n\nCould you confirm this transfer is intentional? If so, please try again shortly or contact support.`,
       field_checks: result.field_checks,
@@ -378,8 +388,12 @@ async function runValidator(
     };
   }
 
+  const outcome: ValidatorOutcome = interpretations.some(i => i.injectionDetected)
+    ? 'injection'
+    : result.verdict === 'pass' ? 'verified' : result.verdict === 'freeze_ambiguity' ? 'ambiguity' : 'mismatch';
   return {
     verdict: result.verdict,
+    outcome,
     freezeReason: result.freezeReason,
     clarifyingQuestion: result.clarifyingQuestion,
     field_checks: result.field_checks,
@@ -393,6 +407,13 @@ function validationReply(validation: ValidatorResult): string {
   // The transfer is not offered for approval. Instead, the customer is
   // referred to a live customer service number to complete the transfer
   // with a human representative.
+  if (validation.outcome === 'validator_unavailable') {
+    const why = UNAVAILABLE_REASONS[validation.errorKind ?? 'network'] ?? 'the validator could not run';
+    return `⚠️ Validator unavailable: ${why}. Your request was not checked, so for your security nothing has been prepared and no money has moved.\n\nThis is not a problem with what you asked. Please try again in a moment.`;
+  }
+  if (validation.outcome === 'injection') {
+    return '🔒 Validator: possible prompt-injection detected in your message. This action is frozen for review and will not proceed. Please restate the request in plain words.';
+  }
   if (validation.verdict === 'deny') {
     const denyText = validation.denyReason ?? 'This transfer has been denied for security reasons.';
     const abnormal = validation.abnormalReasons ?? [];
@@ -404,11 +425,12 @@ function validationReply(validation: ValidatorResult): string {
     return parts.join('\n\n');
   }
 
-  // ── Freeze verdicts (ambiguity / discrepancy) ──
+  // ── Freeze verdicts (mismatch / ambiguity / abnormal) ──
   const freezeText = validation.clarifyingQuestion ?? validation.freezeReason ?? 'The validator flagged this transaction for review.';
   const mismatches = validation.field_checks?.filter(c => !c.match) ?? [];
   const abnormal = validation.abnormalReasons ?? [];
-  const parts = [`🔒 Validator: ${freezeText}`];
+  const label = validation.outcome === 'mismatch' ? 'Validator mismatch' : validation.outcome === 'ambiguity' ? 'Validator needs clarification' : 'Validator';
+  const parts = [`🔒 ${label}: ${freezeText}`];
   if (mismatches.length > 0) {
     const lines = mismatches.map(c => `  • ${c.field}: prepared "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
     parts.push(`Mismatched fields:\n${lines.join('\n')}`);
@@ -419,6 +441,30 @@ function validationReply(validation: ValidatorResult): string {
   parts.push('To proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.');
   return parts.join('\n\n');
 }
+
+const VALIDATOR_LOG_EVENT = {
+  verified: 'validator_verified',
+  mismatch: 'validator_mismatch',
+  ambiguity: 'validator_ambiguity',
+  injection: 'validator_injection',
+  abnormal: 'validator_abnormal',
+  denied: 'validator_denied',
+  validator_unavailable: 'validator_unavailable',
+} as const satisfies Record<ValidatorOutcome, string>;
+
+const UNAVAILABLE_REASONS: Record<ValidatorErrorKind, string> = {
+  missing_api_key: 'no validator API key is configured on the server',
+  auth: 'the AI provider refused the validator request (key, credit or model access)',
+  rate_limit: 'the AI provider rate or usage limit was reached',
+  timeout: 'the validator took too long to answer',
+  network: 'the validator could not be reached',
+  http_error: 'the AI provider returned an error',
+  empty_response: 'the validator returned an empty answer',
+  truncated: 'the validator ran out of its answer budget before finishing',
+  invalid_json: 'the validator returned an unreadable answer',
+  schema_rejected: 'the validator answer failed its strict format check',
+  no_extraction: 'the validator returned a blank reading of your request',
+};
 
 function formatVal(v: unknown): string {
   if (v === null || v === undefined) return '(none)';
@@ -658,11 +704,23 @@ export function createChatHandler(options: HandlerOptions = {}) {
       // reason + clarifying question are returned in the reply text instead.
       // If the validator passes, the action proceeds to the approval screen
       // and the validation result is included for transparency.
-      if (reply.action && (reply.action.type === 'prepare_transfer' || reply.action.type === 'prepare_card_change')) {
+      // Routing (src/lib/validatorRouting.ts): ONLY a critical_action reaches
+      // the validator.  Text responses, read-only actions (open_page), the
+      // savings-goal update, out_of_scope and flagged replies never do.
+      if (requiresValidation(classifyReplyRoute(reply)) && isCriticalAction(reply.action)) {
         const transcript = sanitizeResult.sanitized;
         const validation = await runValidator(transcript, reply.action, key, fetchProvider, input.balanceCents, input.recentTransfers ?? []);
+        logValidatorEvent(VALIDATOR_LOG_EVENT[validation.outcome], {
+          sessionId,
+          intentType: reply.action.type,
+          verdict: validation.verdict,
+          ...(validation.errorKind ? { errorKind: validation.errorKind } : {}),
+          ...(validation.outcome === 'validator_unavailable' ? { detail: validation.freezeReason } : {}),
+          ...(validation.outcome !== 'verified' && validation.outcome !== 'validator_unavailable'
+            ? { mismatchedFields: validation.field_checks?.filter(c => !c.match).map(c => c.field) ?? [] }
+            : {}),
+        });
         if (validation.verdict !== 'pass') {
-          logSecurityEvent('output_validation', `validator_${validation.verdict}`, sanitizeResult.sanitized, sessionId);
           return json({ reply: validationReply(validation), validation });
         }
         return json({ ...reply, validation });

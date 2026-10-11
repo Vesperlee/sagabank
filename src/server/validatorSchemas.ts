@@ -59,38 +59,66 @@ export const transferFieldsSchema = z.object({
   account: z.string().regex(/^(\d{6,18})?$/),
   amountCents: z.number().int(),
   note: z.string().max(120),
-});
+}).strict();
 
 export const cardChangeFieldsSchema = z.object({
   frozen: z.boolean(),
-});
+}).strict();
 
 export const savingsGoalFieldsSchema = z.object({
   name: z.string().max(60),
   targetCents: z.number().int(),
-});
+}).strict();
 
 export const openPageFieldsSchema = z.object({
   page: z.enum([
     'overview', 'activity', 'cards', 'transfer',
     'notifications', 'account', 'help', 'preferences', 'savings',
   ]),
-});
+}).strict();
 
-export const interpretationSchema = z.object({
+// Unknown keys are REJECTED (.strict()), not silently stripped: a reply that
+// puts transfer fields directly on the action (instead of inside
+// "transfer") must fail validation, not pass as a fieldless transfer.
+const interpretationShape = z.object({
   intentType: intentTypeSchema,
   transfer: transferFieldsSchema.optional(),
   cardChange: cardChangeFieldsSchema.optional(),
   savingsGoal: savingsGoalFieldsSchema.optional(),
   openPage: openPageFieldsSchema.optional(),
   injectionDetected: z.boolean().optional(),
+}).strict();
+
+/** The sub-object each intent must carry. */
+const REQUIRED_DETAIL = {
+  prepare_transfer: 'transfer',
+  prepare_card_change: 'cardChange',
+  update_savings_goal: 'savingsGoal',
+  open_page: 'openPage',
+} as const;
+
+export const interpretationSchema = interpretationShape.superRefine((value, ctx) => {
+  if (value.intentType === 'no_action') return;
+  const key = REQUIRED_DETAIL[value.intentType];
+  if (!value[key]) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `"${value.intentType}" must include a "${key}" object` });
+  }
 });
 
 export const multiInterpretationSchema = z.object({
-  actions: z.array(interpretationSchema),
-});
+  actions: z.array(interpretationSchema).min(1),
+}).strict();
 
-export const interpretationJsonSchema = zodToJsonSchema(multiInterpretationSchema, 'validator_multi_interpretation');
+/**
+ * JSON-Schema form of the interpretation, kept for documentation and the
+ * diagnostic script.  NOT sent to NanoGPT: with GLM-5.3, `json_schema`
+ * mode returns a zero-filled template instead of the model's reading
+ * (see validatorInterpret.ts).
+ */
+export const interpretationJsonSchema = zodToJsonSchema(
+  z.object({ actions: z.array(interpretationShape) }),
+  'validator_multi_interpretation',
+);
 
 /* ------------------------------------------------------------------ */
 /* Helper: minimal Zod-to-JSON-Schema converter                        */
