@@ -19,9 +19,6 @@ import { useChat, welcome, type ChatMessage as Message } from '../context/ChatCo
 import { useBank } from '../context/BankContext';
 import type { BankNotification, SavingsGoal } from '../lib/demoData';
 import VoiceInputButton from './VoiceInputButton';
-// ── TEMP_VALIDATOR: API key gate + validator client ──
-import ApiKeyGate from './ApiKeyGate';
-import { useValidatorKey, callValidator, type ValidatorResult } from '../lib/validatorClient';
 
 export type ChatModalProps = {
   visible: boolean;
@@ -53,21 +50,6 @@ const suggestions = [
   'Summarise my notifications',
 ];
 
-/** Build a human-readable summary of which fields mismatched, for the freeze message. */
-function formatMismatchSummary(verdict: ValidatorResult): string {
-  if (!verdict.field_checks || verdict.field_checks.length === 0) return '';
-  const mismatches = verdict.field_checks.filter(c => !c.match);
-  if (mismatches.length === 0) return '';
-  const lines = mismatches.map(c => `  • ${c.field}: you said "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
-  return `Mismatched fields:\n${lines.join('\n')}`;
-}
-
-function formatVal(v: unknown): string {
-  if (v === null || v === undefined) return '(none)';
-  if (typeof v === 'string') return v || '(empty)';
-  return String(v);
-}
-
 function requestHistory(messages: Message[]): ChatRequest['messages'] {
   let history = messages
     .filter((message) => message.id !== welcome.id && !message.failed)
@@ -92,18 +74,6 @@ export default function ChatModal({
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
   const { savingsGoal, notifications } = useBank();
-  // ── TEMP_VALIDATOR: validator key + pending action state ──
-  const { key: validatorKey, setKey: setValidatorKey } = useValidatorKey();
-  const [keyGateVisible, setKeyGateVisible] = useState(false);
-  const [pendingValidation, setPendingValidation] = useState<{ action: AgentAction; transcript: string; userId: number } | null>(null);
-  const [validatorFreeze, setValidatorFreeze] = useState<ValidatorResult | null>(null);
-  const [frozenAction, setFrozenAction] = useState<AgentAction | null>(null);
-  const [frozenTranscript, setFrozenTranscript] = useState<string | null>(null);
-  const frozenRef = useRef<{ action: AgentAction; transcript: string } | null>(null);
-  useEffect(() => { frozenRef.current = frozenAction ? { action: frozenAction, transcript: frozenTranscript ?? '' } : null; }, [frozenAction, frozenTranscript]);
-  const [validating, setValidating] = useState(false);
-  const pendingValidationRef = useRef<typeof pendingValidation>(null);
-  useEffect(() => { pendingValidationRef.current = pendingValidation; }, [pendingValidation]);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -175,70 +145,13 @@ export default function ChatModal({
       }
       if (requestRef.current !== controller) return;
 
-      // ── TEMP_VALIDATOR: intercept critical actions for validation ──
-      // If the action is a transfer or card change, route it through the
-      // validator before proceeding to the approval modal.  If the validator
-      // freezes, show the freeze reason instead of the action.
+      // The server runs the independent Validator (GLM-5.3, separate call
+      // with no access to the Planner's draft) for critical actions (transfer
+      // or card change) before returning.  If the validator freezes, the
+      // action is withheld — data.reply already contains the freeze message
+      // and data.action is absent.  If the validator passes, data.action is
+      // present and data.validation contains the verdict for transparency.
       const action = 'action' in data && isAgentAction(data.action) ? data.action as AgentAction : null;
-      const isCritical = action?.type === 'prepare_transfer' || action?.type === 'prepare_card_change';
-
-      if (action && isCritical) {
-        // Extract the user's transcript (the raw text the user typed for this
-        // turn — NOT request.messages' last user entry, which the server appends
-        // CURRENT DEMO DATA to for prompt caching. The validator must see only
-        // what the user actually said.)
-        const transcript = text;
-
-        // If no key yet, show the API key gate and hold the action
-        if (!validatorKey) {
-          setPendingValidation({ action, transcript, userId });
-          setKeyGateVisible(true);
-          // Don't show the action reply yet — it will be shown after validation
-          return;
-        }
-
-        // Key available — run the validator now
-        setValidating(true);
-        try {
-          const verdict = await callValidator(transcript, action, validatorKey);
-          setValidating(false);
-          if (verdict.verdict !== 'pass') {
-            // Validator froze — show clarifyingQuestion to the user and hold
-            // the action so the user's next message can re-trigger validation.
-            const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
-            const mismatchSummary = formatMismatchSummary(verdict);
-            const reply: Message = {
-              id: nextId(),
-              role: 'assistant',
-              text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
-            };
-            setMessages((current) => [
-              ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
-              reply,
-            ]);
-            setValidatorFreeze(verdict);
-            setFrozenAction(action);
-            setFrozenTranscript(transcript);
-            return;
-          }
-        } catch (err) {
-          setValidating(false);
-          // Validator unreachable — freeze for safety
-          const errMsg = err instanceof Error ? err.message : 'Unknown error';
-          console.error('[ChatModal] Validator call failed —', err instanceof Error ? `${errMsg}\n${err.stack}` : String(err));
-          const reply: Message = {
-            id: nextId(),
-            role: 'assistant',
-            text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
-          };
-          setMessages((current) => [
-            ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
-            reply,
-          ]);
-          return;
-        }
-      }
-      // ── END TEMP_VALIDATOR ──
 
       const result = action ? onAction(action) : null;
       const reply: Message = {
@@ -275,84 +188,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-
-    // If there's a frozen action pending clarification, re-run the validator
-    // with the user's clarification appended to the original transcript.
-    const frozenActionState = frozenRef.current;
-    if (frozenActionState && validatorKey) {
-      void revalidateFrozen(userId, text, frozenActionState.action, frozenActionState.transcript, nextMessages);
-      return;
-    }
-    // No frozen action — normal chat flow. Clear any stale freeze state.
-    if (frozenActionState) {
-      setValidatorFreeze(null);
-      setFrozenAction(null);
-      setFrozenTranscript(null);
-    }
     void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications });
-  }
-
-  /**
-   * Re-run the validator with the user's clarification appended to the
-   * original transcript.  If the validator passes, proceed to onAction.
-   * If it still freezes, show the new clarifyingQuestion.
-   */
-  async function revalidateFrozen(userId: number, clarification: string, action: AgentAction, originalTranscript: string, nextMessages: Message[]) {
-    sendingRef.current = true;
-    setIsSending(true);
-    setFailedRequest(null);
-    const key = validatorKey!;
-    const combinedTranscript = `${originalTranscript} — ${clarification}`;
-    setValidating(true);
-    try {
-      const verdict = await callValidator(combinedTranscript, action, key);
-      setValidating(false);
-      if (verdict.verdict === 'pass') {
-        // Validator now agrees — clear freeze and proceed with the action
-        setValidatorFreeze(null);
-        setFrozenAction(null);
-        setFrozenTranscript(null);
-        const result = onAction(action);
-        const reply: Message = {
-          id: nextId(),
-          role: 'assistant',
-          text: result?.message ?? 'Action verified by the validator and prepared for approval.',
-          approvalId: result?.approvalId,
-        };
-        setMessages([...nextMessages, reply]);
-      } else {
-        // Still frozen — show new clarifying question, keep frozen action
-        const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
-        const mismatchSummary = formatMismatchSummary(verdict);
-        const reply: Message = {
-          id: nextId(),
-          role: 'assistant',
-          text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
-        };
-        setMessages((current) => [
-          ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
-          reply,
-        ]);
-        setValidatorFreeze(verdict);
-        setFrozenTranscript(combinedTranscript);
-      }
-    } catch (err) {
-      setValidating(false);
-      const errMsg = err instanceof Error ? err.message : 'Unknown error';
-      console.error('[ChatModal] Revalidation failed —', err instanceof Error ? `${errMsg}\n${err.stack}` : String(err));
-      const reply: Message = {
-        id: nextId(),
-        role: 'assistant',
-        text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
-      };
-      setMessages((current) => [
-        ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
-        reply,
-      ]);
-    } finally {
-      sendingRef.current = false;
-      setIsSending(false);
-    }
   }
 
   function retryLastMessage() {
@@ -385,81 +221,6 @@ export default function ChatModal({
       setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
     }
     onClose();
-  }
-
-  // ── TEMP_VALIDATOR: API key gate handlers ──
-  async function handleKeySubmit(key: string) {
-    setValidatorKey(key);
-    setKeyGateVisible(false);
-    // If there's a pending action waiting for validation, run it now
-    const pending = pendingValidationRef.current;
-    if (!pending) return;
-    setPendingValidation(null);
-    setValidating(true);
-    try {
-      const verdict = await callValidator(pending.transcript, pending.action, key);
-      setValidating(false);
-      if (verdict.verdict !== 'pass') {
-        const freezeText = verdict.clarifyingQuestion ?? verdict.freezeReason ?? 'The validator flagged this transaction for review.';
-        const mismatchSummary = formatMismatchSummary(verdict);
-        const reply: Message = {
-          id: nextId(),
-          role: 'assistant',
-          text: `🔒 Validator: ${freezeText}${mismatchSummary ? `\n\n${mismatchSummary}` : ''}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`,
-        };
-        setMessages((current) => [
-          ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
-          reply,
-        ]);
-        setValidatorFreeze(verdict);
-        setFrozenAction(pending.action);
-        setFrozenTranscript(pending.transcript);
-        return;
-      }
-      // Validator passed — proceed with the action
-      const result = onAction(pending.action);
-      const reply: Message = {
-        id: nextId(),
-        role: 'assistant',
-        text: result?.message ?? 'Action verified by the validator and prepared for approval.',
-        approvalId: result?.approvalId,
-      };
-      setMessages((current) => [
-        ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
-        reply,
-      ]);
-    } catch (err) {
-      setValidating(false);
-      const errMsg = err instanceof Error ? err.message : 'Unknown error';
-      const reply: Message = {
-        id: nextId(),
-        role: 'assistant',
-        text: `🔒 The independent validator could not be reached (${errMsg}). For your security, this action has been frozen and will not proceed.\n\nMake sure the validator service is running: \`npm run dev:all\` or \`npm run validator\`.`,
-      };
-      setMessages((current) => [
-        ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
-        reply,
-      ]);
-    }
-  }
-
-  function handleKeySkip() {
-    setKeyGateVisible(false);
-    // Proceed without validation — the action goes through normally
-    const pending = pendingValidationRef.current;
-    if (!pending) return;
-    setPendingValidation(null);
-    const result = onAction(pending.action);
-    const reply: Message = {
-      id: nextId(),
-      role: 'assistant',
-      text: result?.message ?? 'Action prepared without independent validation.',
-      approvalId: result?.approvalId,
-    };
-    setMessages((current) => [
-      ...current.map((message) => message.id === pending.userId ? { ...message, failed: false } : message),
-      reply,
-    ]);
   }
 
   return (
@@ -605,7 +366,7 @@ export default function ChatModal({
                   <TextInput
                     value={draft}
                     onChangeText={setDraft}
-                    placeholder={validatorFreeze ? 'Reply with the correct details…' : 'Ask about your banking…'}
+                    placeholder="Ask about your banking…"
                     placeholderTextColor="#8b949a"
                     accessibilityLabel="Message digi assistant"
                     style={styles.input}
@@ -648,21 +409,6 @@ export default function ChatModal({
           </View>
         </KeyboardAvoidingView>
       </SafeAreaProvider>
-      {/* ── TEMP_VALIDATOR: API key gate + validating indicator ── */}
-      <ApiKeyGate
-        visible={keyGateVisible}
-        onSubmit={handleKeySubmit}
-        onSkip={handleKeySkip}
-      />
-      {validating && (
-        <View style={styles.validatingOverlay} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel="Running validator">
-          <View style={styles.validatingCard}>
-            <ActivityIndicator size="small" color="#e52032" />
-            <Text style={styles.validatingText}>Running validator…</Text>
-          </View>
-        </View>
-      )}
-      {/* ── END TEMP_VALIDATOR ── */}
     </Modal>
   );
 }
@@ -730,10 +476,5 @@ const styles = StyleSheet.create({
   sendDisabled: { backgroundColor: '#eceff1' },
   demoNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 12, gap: 5 },
   demoNoteText: { flexShrink: 1, textAlign: 'center', fontSize: 9, lineHeight: 14, color: '#92999e' },
-  // ── TEMP_VALIDATOR: validating overlay styles ──
-  validatingOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(17,31,39,0.36)', padding: 20, alignItems: 'center', justifyContent: 'flex-end' },
-  validatingCard: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#ffffff', borderRadius: 14, paddingVertical: 14, paddingHorizontal: 20, shadowColor: '#17232b', shadowOpacity: 0.12, shadowOffset: { width: 0, height: 4 }, shadowRadius: 16, elevation: 8 },
-  validatingText: { color: '#7a858c', fontSize: 12, fontWeight: '600' },
-  // ── END TEMP_VALIDATOR ──
   pressed: { opacity: 0.65 },
 });

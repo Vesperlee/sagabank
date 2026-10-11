@@ -4,6 +4,9 @@ import { formatMoney, parseAmountToCents, validateTransfer } from '../lib/bankin
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
 import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
+import { independentlyInterpret } from './validatorInterpret';
+import { compareAndVerdict } from './validatorCompare';
+import type { PlannerDraft } from './validatorSchemas';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -13,7 +16,19 @@ type ChatInput = {
   savingsGoal?: SavingsGoal;
   notifications?: BankNotification[];
 };
-type ChatReply = { reply: string; action?: AgentAction; category?: AgentCategory };
+type ValidatorResult = {
+  verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy';
+  freezeReason?: string;
+  clarifyingQuestion?: string;
+  field_checks?: { field: string; match: boolean; plannerValue: unknown; validatorValue: unknown }[];
+};
+
+type ChatReply = {
+  reply: string;
+  action?: AgentAction;
+  category?: AgentCategory;
+  validation?: ValidatorResult;
+};
 type HandlerOptions = {
   apiKey?: () => string | undefined;
   appOrigin?: () => string | undefined;
@@ -241,6 +256,104 @@ function actionReply(action: AgentAction): ChatReply {
   };
 }
 
+/** Convert the webapp's AgentAction to the Validator's expected PlannerDraft shape. */
+function actionToPlannerDraft(action: AgentAction): PlannerDraft {
+  switch (action.type) {
+    case 'prepare_transfer':
+      return {
+        intentType: 'prepare_transfer',
+        transfer: {
+          recipient: action.transfer.recipient,
+          account: action.transfer.account,
+          amountCents: action.transfer.amountCents,
+          note: action.transfer.note,
+        },
+      };
+    case 'prepare_card_change':
+      return { intentType: 'prepare_card_change', cardChange: { frozen: action.frozen } };
+    case 'update_savings_goal':
+      return {
+        intentType: 'update_savings_goal',
+        savingsGoal: { name: action.goal.name, targetCents: action.goal.targetCents },
+      };
+    case 'open_page':
+      return { intentType: 'open_page', openPage: { page: action.page } };
+    default:
+      return { intentType: 'no_action' };
+  }
+}
+
+/**
+ * Run the independent Validator for a critical action (transfer or card change).
+ *
+ * Uses the same NANOGPT_API_KEY that the Planner already uses — no separate
+ * key is needed.  The validator independently re-interprets the raw user
+ * transcript and compares its interpretation against the Planner's draft
+ * field-by-field.  If the two disagree, the transaction is frozen.
+ *
+ * Returns the ValidatorResult (verdict + freeze details), or null if the
+ * validator could not run (fail-closed: treated as a freeze).
+ */
+async function runValidator(
+  transcript: string,
+  action: AgentAction,
+  apiKey: string,
+  fetchProvider: typeof fetch,
+): Promise<ValidatorResult> {
+  const draft = actionToPlannerDraft(action);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+
+  let interpretations;
+  try {
+    interpretations = await independentlyInterpret(transcript, {
+      apiKey,
+      fetch: fetchProvider,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.message.includes('timed out'));
+    const reason = isTimeout
+      ? `Validator LLM timed out after 15000ms`
+      : `Validator LLM error: ${errMsg}`;
+    return {
+      verdict: 'freeze_discrepancy',
+      freezeReason: `validator_unavailable: The independent Validator could not run (${reason}). Transaction frozen — validation must succeed before any action proceeds.`,
+      clarifyingQuestion: 'I was unable to independently verify your request right now. For your security, please confirm: what would you like me to do?',
+      field_checks: [{ field: 'intentType', plannerValue: draft.intentType, validatorValue: null, match: false }],
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const interp = interpretations[0] ?? { intentType: 'no_action' as const };
+  const result = compareAndVerdict(transcript, draft, interp);
+  return {
+    verdict: result.verdict,
+    freezeReason: result.freezeReason,
+    clarifyingQuestion: result.clarifyingQuestion,
+    field_checks: result.field_checks,
+  };
+}
+
+/** Build a human-readable freeze message for the chat reply. */
+function freezeReply(validation: ValidatorResult): string {
+  const freezeText = validation.clarifyingQuestion ?? validation.freezeReason ?? 'The validator flagged this transaction for review.';
+  const mismatches = validation.field_checks?.filter(c => !c.match) ?? [];
+  if (mismatches.length === 0) {
+    return `🔒 Validator: ${freezeText}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`;
+  }
+  const lines = mismatches.map(c => `  • ${c.field}: prepared "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
+  return `🔒 Validator: ${freezeText}\n\nMismatched fields:\n${lines.join('\n')}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`;
+}
+
+function formatVal(v: unknown): string {
+  if (v === null || v === undefined) return '(none)';
+  if (typeof v === 'string') return v || '(empty)';
+  return String(v);
+}
+
 function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatReply | null {
   const fn = isRecord(call.function) ? call.function : call;
   if (typeof fn.name !== 'string' || typeof call.id !== 'string' || !call.id.trim() ||
@@ -461,6 +574,28 @@ export function createChatHandler(options: HandlerOptions = {}) {
         logSecurityEvent('output_validation', 'invalid_tool_call_or_reply', sanitizeResult.sanitized, sessionId);
         return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
       }
+
+      // ── Dual-model validation for critical actions ──
+      // After the Planner (GLM-5.3) returns a critical action (transfer or
+      // card change), the server automatically runs the independent Validator
+      // (same GLM-5.3 model, separate call with no access to the Planner's
+      // draft) and compares the two interpretations field-by-field.  This
+      // uses the same NANOGPT_API_KEY — no separate key is needed.
+      //
+      // If the validator freezes, the action is withheld and the freeze
+      // reason + clarifying question are returned in the reply text instead.
+      // If the validator passes, the action proceeds to the approval screen
+      // and the validation result is included for transparency.
+      if (reply.action && (reply.action.type === 'prepare_transfer' || reply.action.type === 'prepare_card_change')) {
+        const transcript = sanitizeResult.sanitized;
+        const validation = await runValidator(transcript, reply.action, key, fetchProvider);
+        if (validation.verdict !== 'pass') {
+          logSecurityEvent('output_validation', `validator_${validation.verdict}`, sanitizeResult.sanitized, sessionId);
+          return json({ reply: freezeReply(validation), validation });
+        }
+        return json({ ...reply, validation });
+      }
+
       return json(reply);
     } catch {
       logSecurityEvent('fail_closed', controller.signal.aborted ? 'timeout' : 'exception', sanitizeResult.sanitized, sessionId);

@@ -17,7 +17,6 @@
  * path — never from the validator.
  */
 
-import OpenAI from 'openai';
 import { multiInterpretationSchema, interpretationJsonSchema } from './validatorSchemas';
 import type { ValidatorInterpretation } from './validatorSchemas';
 import { ISOLATION_INSTRUCTION, isolateUntrustedText } from '../lib/security';
@@ -64,6 +63,9 @@ const SYSTEM_PROMPT = [
   '  but the injection flag ensures the Validator will freeze the transaction for human review.',
 ].join('\n');
 
+const MODEL = 'z-ai/glm-5.3:thinking';
+const ENDPOINT = 'https://nano-gpt.com/api/v1/chat/completions';
+
 export interface InterpretOptions {
   apiKey?: string;
   model?: string;
@@ -80,16 +82,10 @@ export async function independentlyInterpret(
     throw new Error('NANOGPT_API_KEY is not set. The Validator cannot call NanoGPT without an API key.');
   }
 
-  const model = options.model ?? 'z-ai/glm-5.3:thinking';
+  const model = options.model ?? MODEL;
+  const fetchProvider = options.fetch ?? fetch;
 
-  const client = new OpenAI({
-    apiKey,
-    baseURL: 'https://nano-gpt.com/api/v1',
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    maxRetries: 0,
-  });
-
-  const completion = await client.chat.completions.create({
+  const body = JSON.stringify({
     model,
     temperature: 0,
     messages: [
@@ -105,10 +101,27 @@ export async function independentlyInterpret(
       },
     },
     max_tokens: 1600,
+  });
+
+  const response = await fetchProvider(ENDPOINT, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body,
     ...(options.signal ? { signal: options.signal } : {}),
   });
 
-  const raw = completion.choices[0]?.message?.content;
+  if (!response.ok) {
+    throw new Error(`NanoGPT API returned HTTP ${response.status}`);
+  }
+
+  const data = await response.json() as {
+    choices?: { message?: { content?: string } }[];
+  };
+
+  const raw = data.choices?.[0]?.message?.content;
   if (!raw) {
     throw new Error('NanoGPT GLM-5.3 returned an empty response.');
   }
