@@ -126,7 +126,6 @@ class TencentAsrClient {
 
   private createWs(config: AsrConfig): WebSocket {
     const params = new URLSearchParams({
-      sdkappid: String(config.sdkAppId),
       userid: config.userId,
       usersig: config.userSig,
       'engine-model-type': config.engineModelType,
@@ -138,7 +137,8 @@ class TencentAsrClient {
       'convert_num_mode': '1',
       'word-info': '0',
     });
-    const url = `${ASR_WS_URL}?${params.toString()}`;
+    // The SDK App ID goes in the path, not the query string
+    const url = `${ASR_WS_URL}/${config.sdkAppId}?${params.toString()}`;
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
 

@@ -1,165 +1,180 @@
 /// <reference types="node" />
-import { createHmac, createHash } from 'node:crypto';
+import { WebSocket, type RawData } from 'ws';
+import { createHmac } from 'node:crypto';
 
 /**
- * Tencent Cloud Flash ASR (一句话识别) server-side proxy.
+ * Tencent Cloud real-time ASR via WebSocket.
  *
- * The client never sees the SecretId/SecretKey. The client posts an
- * audio file to `/api/transcribe`, this module signs a request to the
- * Tencent Cloud FlashRecognise API, and returns the recognised text.
+ * This module connects to Tencent's streaming ASR WebSocket endpoint,
+ * sends raw PCM audio, and collects the transcription result.
  *
- * Flash ASR accepts a complete audio file (up to 60 seconds) and
- * returns the full transcript in one call — ideal for the push-to-talk
- * voice input flow.
+ * Unlike the Cloud API (TC3-HMAC-SHA256), the WebSocket endpoint uses
+ * UserSig authentication (HMAC-SHA256 with the TRTC SecretKey), so it
+ * works with the same credentials already configured for TRTC.
  *
- * @see https://cloud.tencent.com/document/product/1093/35637 (Flash ASR)
+ * @see https://cloud.tencent.com/document/product/1093/48982
  */
 
-const ASR_ENDPOINT = 'asr.tencentcloudapi.com';
-const ASR_SERVICE = 'asr';
-const ASR_VERSION = '2019-06-14';
-const ASR_ACTION = 'FlashRecognise';
+const ASR_WS_URL = 'wss://asr.cloud.tencent.com/asr/v2';
 
-export interface TencentAsrResult {
-  text: string;
+interface AsrMessage {
+  code?: number;
+  message?: string;
+  result?: string;
+  final?: number;
+  slice_type?: number;
 }
 
 /**
- * Generate the TC3-HMAC-SHA256 signature for Tencent Cloud API v3.
- *
- * This mirrors the signing logic in tencentTts.ts but targets the ASR
- * service. Keeping it here keeps the module self-contained.
- *
- * @see https://cloud.tencent.com/document/api/213/30654
+ * Generate a TRTC UserSig for ASR authentication.
+ * Uses the same HMAC-SHA256 algorithm as tencentSig.ts.
  */
-function buildSignedHeaders(
-  payload: string,
-  secretId: string,
-  secretKey: string,
-  region: string,
-  timestamp: number,
-): Record<string, string> {
-  const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
-  const service = ASR_SERVICE;
-
-  // 1. Canonical request
-  const canonicalUri = '/';
-  const canonicalQueryString = '';
-  const canonicalHeaders = `content-type:application/json; charset=utf-8\n` +
-    `host:${ASR_ENDPOINT}\n` +
-    `x-tc-action:${ASR_ACTION.toLowerCase()}\n`;
-  const signedHeaders = 'content-type;host;x-tc-action';
-  const hashedPayload = createHash('sha256').update(payload).digest('hex');
-  const canonicalRequest = `${ASR_ACTION}\n${canonicalUri}\n${canonicalQueryString}\n${canonicalHeaders}\n${signedHeaders}\n${hashedPayload}`;
-
-  // 2. String to sign
-  const credentialScope = `${date}/${service}/tc3_request`;
-  const hashedCanonicalRequest = createHash('sha256').update(canonicalRequest).digest('hex');
-  const stringToSign = `TC3-HMAC-SHA256\n${timestamp}\n${credentialScope}\n${hashedCanonicalRequest}`;
-
-  // 3. Signature
-  const secretDate = createHmac('sha256', `TC3${secretKey}`).update(date).digest();
-  const secretService = createHmac('sha256', secretDate).update(service).digest();
-  const secretSigning = createHmac('sha256', secretService).update('tc3_request').digest();
-  const signature = createHmac('sha256', secretSigning).update(stringToSign).digest('hex');
-
-  // 4. Authorization header
-  const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-  return {
-    'Content-Type': 'application/json; charset=utf-8',
-    'X-TC-Action': ASR_ACTION,
-    'X-TC-Version': ASR_VERSION,
-    'X-TC-Timestamp': String(timestamp),
-    'X-TC-Region': region,
-    'Authorization': authorization,
-    'Host': ASR_ENDPOINT,
-  };
+function genUserSig(sdkAppId: string, secretKey: string, userId: string): string {
+  const currentTime = Math.floor(Date.now() / 1000);
+  const expire = currentTime + 60 * 60 * 24;
+  const content = `TLS.identifier:${userId}\nTLS.sdkappid:${sdkAppId}\nTLS.time:${currentTime}\nTLS.expire:${expire}\nTLS.sig:`;
+  const sig = createHmac('sha256', secretKey).update(content).digest();
+  const sigBase64 = sig.toString('base64');
+  const sigContent = content + sigBase64;
+  return Buffer.from(sigContent).toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 /**
  * MIME type → Tencent VoiceFormat code mapping.
  *
- * Tencent Flash ASR accepts: 1 = raw PCM, 4 = WAV, 6 = Speex,
- * 10 = MP3, 12 = M4A, 14 = MP4.
+ * For the WebSocket ASR, voice-format is a string:
+ * "1" = raw PCM, "wav" = WAV, "mp3" = MP3, etc.
  */
-const FORMAT_MAP: Record<string, number> = {
-  'audio/mpeg': 10,
-  'audio/mp3': 10,
-  'audio/mp4': 12,
-  'video/mp4': 14,
-  'audio/wav': 4,
-  'audio/wave': 4,
-  'audio/x-wav': 4,
-  'audio/webm': 10, // treat webm/opus as MP3 for Tencent
-  'video/webm': 10,
-  'audio/m4a': 12,
-  'audio/x-m4a': 12,
+const FORMAT_MAP: Record<string, string> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/mp4': 'mp4',
+  'video/mp4': 'mp4',
+  'audio/wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/webm': 'mp3', // treat webm/opus as MP3 for Tencent
+  'video/webm': 'mp3',
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
 };
 
 /**
- * Call Tencent Cloud FlashRecognise API with a base64-encoded audio file.
+ * Connect to Tencent ASR WebSocket, send an audio file, and collect
+ * the full transcript.
  *
- * @param audioBase64  - Base64-encoded audio data
- * @param mimeType     - MIME type of the audio (used to set VoiceFormat)
- * @param options      - Tencent credentials and region
+ * @param audioBase64  - Base64-encoded audio data (unused for WebSocket;
+ *                       we send raw binary)
+ * @param audioBuffer  - Raw audio bytes to stream
+ * @param mimeType     - MIME type of the audio
+ * @param options      - Tencent credentials
  * @returns            - The recognised text
  */
 export async function transcribeAudio(
-  audioBase64: string,
+  audioBuffer: Buffer,
   mimeType: string,
   options: {
-    secretId: string;
+    sdkAppId: string;
     secretKey: string;
-    region: string;
     fetch?: typeof fetch;
     signal?: AbortSignal;
   },
-): Promise<TencentAsrResult> {
-  const fetchProvider = options.fetch ?? fetch;
-
-  if (!options.secretId || !options.secretKey) {
-    throw new Error('Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY.');
+): Promise<{ text: string }> {
+  if (!options.sdkAppId || !options.secretKey) {
+    throw new Error('Tencent ASR is not configured. Set TENCENT_SDK_APP_ID and TENCENT_SECRET_KEY.');
   }
 
-  const voiceFormat = FORMAT_MAP[mimeType.toLowerCase()] ?? 10; // default MP3
+  const voiceFormat = FORMAT_MAP[mimeType.toLowerCase()] ?? 'mp3';
+  const userId = `asr_${Math.random().toString(36).slice(2, 10)}`;
+  const userSig = genUserSig(options.sdkAppId, options.secretKey, userId);
 
-  const payload = JSON.stringify({
-    EngineModelType: '16k_en', // 16k English; use 16k_zh for Chinese
-    VoiceFormat: voiceFormat,
-    Data: audioBase64,
-    SourceDesc: 'digibank-voice-input',
+  const params = new URLSearchParams({
+    userid: userId,
+    usersig: userSig,
+    'engine-model-type': '16k_en',
+    'voice-format': voiceFormat,
+    'needvad': '1',
+    'filter-dirty': '0',
+    'filter-pinyin': '0',
+    'convert_num_mode': '1',
   });
 
-  const timestamp = Math.floor(Date.now() / 1000);
-  const headers = buildSignedHeaders(payload, options.secretId, options.secretKey, options.region, timestamp);
+  const url = `${ASR_WS_URL}/${options.sdkAppId}?${params.toString()}`;
 
-  const response = await fetchProvider(`https://${ASR_ENDPOINT}`, {
-    method: 'POST',
-    headers,
-    body: payload,
-    signal: options.signal,
-  });
+  return new Promise<{ text: string }>((resolve, reject) => {
+    let finalText = '';
+    let settled = false;
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Tencent ASR HTTP ${response.status}: ${errText.slice(0, 200)}`);
-  }
-
-  const body = await response.json() as {
-    Response?: {
-      Result?: string;
-      AudioDuration?: number;
-      Error?: { Code?: string; Message?: string };
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      try { ws.close(); } catch { /* noop */ }
+      fn();
     };
-  };
 
-  const data = body.Response;
-  if (!data) throw new Error('Tencent ASR: malformed response');
-  if (data.Error) {
-    throw new Error(`Tencent ASR error: ${data.Error.Code ?? 'unknown'} — ${data.Error.Message ?? ''}`);
-  }
-  if (!data.Result) throw new Error('Tencent ASR: no result text');
+    const timeout = setTimeout(() => {
+      finish(() => reject(new Error('ASR timed out. Please try again.')));
+    }, 30_000);
 
-  return { text: data.Result };
+    const onAbort = () => {
+      clearTimeout(timeout);
+      finish(() => reject(new Error('Transcription was cancelled.')));
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    if (options.signal?.aborted) { onAbort(); return; }
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch (err) {
+      clearTimeout(timeout);
+      reject(new Error(`ASR connection failed: ${err instanceof Error ? err.message : String(err)}`));
+      return;
+    }
+
+    ws.on('open', () => {
+      // Send the entire audio file as a single binary message.
+      // The ASR engine processes it and returns results.
+      ws.send(audioBuffer);
+    });
+
+    ws.on('message', (data: RawData) => {
+      try {
+        const msg = JSON.parse(data.toString()) as AsrMessage;
+        if (msg.code !== undefined && msg.code !== 0) {
+          clearTimeout(timeout);
+          finish(() => reject(new Error(`ASR error ${msg.code}: ${msg.message ?? ''}`)));
+          return;
+        }
+        if (msg.result) {
+          finalText = msg.result;
+          if (msg.final === 1) {
+            clearTimeout(timeout);
+            finish(() => resolve({ text: finalText.trim() }));
+          }
+        }
+      } catch {
+        // not JSON, ignore
+      }
+    });
+
+    ws.on('error', (err) => {
+      clearTimeout(timeout);
+      finish(() => reject(new Error(`ASR WebSocket error: ${err.message}`)));
+    });
+
+    ws.on('close', () => {
+      clearTimeout(timeout);
+      // If we got any text, return it even if the connection closed
+      // without an explicit final flag
+      if (finalText.trim()) {
+        finish(() => resolve({ text: finalText.trim() }));
+      } else {
+        finish(() => reject(new Error('ASR connection closed with no result.')));
+      }
+    });
+  });
 }

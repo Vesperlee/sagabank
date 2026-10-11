@@ -2,9 +2,13 @@
 import { getTencentConfig } from './tencentSig';
 import { transcribeAudio } from './tencentAsr';
 
+type TranscribeFn = typeof transcribeAudio;
+
 type HandlerOptions = {
   /** Tencent config provider (override for tests). */
   config?: () => ReturnType<typeof getTencentConfig>;
+  /** Override the transcribe function (for testing). */
+  transcribe?: TranscribeFn;
   appOrigin?: () => string | undefined;
   fetch?: typeof fetch;
   now?: () => number;
@@ -63,9 +67,9 @@ async function readAudioForm(request: Request, contentType: string): Promise<For
 }
 
 export function createTranscriptionHandler(options: HandlerOptions = {}) {
-  const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const getConfig = options.config ?? getTencentConfig;
+  const transcribe = options.transcribe ?? transcribeAudio;
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
   let windowStart = now();
   let requests = 0;
@@ -103,10 +107,10 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       return json({ error: 'Use an MP3, MP4, MPEG, MPGA, M4A, WAV or WebM audio recording.' }, 415);
     }
 
-    // Read Tencent credentials
+    // Read Tencent credentials — need sdkAppId and secretKey for UserSig
     const config = getConfig();
-    if (!config || !config.secretId) {
-      return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
+    if (!config || !config.sdkAppId || !config.secretKey) {
+      return json({ error: 'Tencent ASR is not configured. Set TENCENT_SDK_APP_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
     }
 
     if (now() - windowStart >= 60_000) { requests = 0; windowStart = now(); }
@@ -121,16 +125,14 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     if (request.signal.aborted) controller.abort();
     const timeout = setTimeout(abort, options.timeoutMs ?? 45_000);
     try {
-      // Read file bytes and base64-encode for Tencent Flash ASR
+      // Read file bytes for Tencent WebSocket ASR
       const fileBlob = file as Blob;
       const arrayBuffer = await fileBlob.arrayBuffer();
-      const audioBase64 = Buffer.from(arrayBuffer).toString('base64');
+      const audioBuffer = Buffer.from(arrayBuffer);
 
-      const result = await transcribeAudio(audioBase64, mime, {
-        secretId: config.secretId,
+      const result = await transcribe(audioBuffer, mime, {
+        sdkAppId: config.sdkAppId,
         secretKey: config.secretKey,
-        region: config.region,
-        fetch: fetchProvider,
         signal: controller.signal,
       });
 
