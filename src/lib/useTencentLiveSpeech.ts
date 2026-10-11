@@ -23,33 +23,6 @@ type Options = {
 };
 
 /* ------------------------------------------------------------------ */
-/* TRTC Web SDK types (loaded dynamically — not bundled)              */
-/* ------------------------------------------------------------------ */
-
-interface TRTCInstance {
-  enterRoom: (params: {
-    sdkAppId: number;
-    userId: string;
-    userSig: string;
-    roomId: number;
-    autoReceiveAudio: boolean;
-    enableAutoAudioMixing?: boolean;
-  }) => Promise<void>;
-  exitRoom: () => void;
-  startLocalAudio: (quality: string) => Promise<void>;
-  stopLocalAudio: () => void;
-  on: (event: string, handler: (...args: unknown[]) => void) => void;
-  off: (event: string, handler: (...args: unknown[]) => void) => void;
-  destroy: () => void;
-}
-
-interface TRTCCallbackMessage {
-  cmd?: string;
-  data?: string;
-  userId?: string;
-}
-
-/* ------------------------------------------------------------------ */
 /* Tencent TTS audio player                                           */
 /* ------------------------------------------------------------------ */
 
@@ -102,18 +75,186 @@ class TtsPlayer {
 }
 
 /* ------------------------------------------------------------------ */
+/* Tencent WebSocket ASR client                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Direct WebSocket client for Tencent Cloud ASR (speech recognition).
+ *
+ * This connects to Tencent's real-time ASR WebSocket endpoint, streams
+ * raw PCM audio from the microphone, and receives streaming transcription
+ * results. No TRTC SDK or server-side relay is needed.
+ *
+ * @see https://cloud.tencent.com/document/product/1093/48982
+ */
+
+const ASR_WS_URL = 'wss://asr.cloud.tencent.com/asr/v2/';
+
+interface AsrConfig {
+  sdkAppId: number;
+  userId: string;
+  userSig: string;
+  engineModelType: string;
+  voiceFormat: string;
+  sampleRate: number;
+  needVad: number;
+}
+
+class TencentAsrClient {
+  private ws: WebSocket | null = null;
+  private audioContext: AudioContext | null = null;
+  private stream: MediaStream | null = null;
+  private processor: ScriptProcessorNode | null = null;
+  private onResult: (text: string, isFinal: boolean) => void;
+  private onError: (msg: string) => void;
+  private onClose: () => void;
+  private stopped = false;
+
+  constructor(
+    config: AsrConfig,
+    callbacks: {
+      onResult: (text: string, isFinal: boolean) => void;
+      onError: (msg: string) => void;
+      onClose: () => void;
+    },
+  ) {
+    this.onResult = callbacks.onResult;
+    this.onError = callbacks.onError;
+    this.onClose = callbacks.onClose;
+    this.ws = this.createWs(config);
+  }
+
+  private createWs(config: AsrConfig): WebSocket {
+    const params = new URLSearchParams({
+      sdkappid: String(config.sdkAppId),
+      userid: config.userId,
+      usersig: config.userSig,
+      'engine-model-type': config.engineModelType,
+      'voice-format': config.voiceFormat,
+      'sample-rate': String(config.sampleRate),
+      'needvad': String(config.needVad),
+      'filter-dirty': '0',
+      'filter-pinyin': '0',
+      'convert_num_mode': '1',
+      'word-info': '0',
+    });
+    const url = `${ASR_WS_URL}?${params.toString()}`;
+    const ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      // Start capturing and streaming audio once the WebSocket is open
+      void this.startAudio();
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(typeof event.data === 'string' ? event.data : '{}') as {
+          result?: string;
+          final?: number;
+          code?: number;
+          message?: string;
+          type?: string;
+        };
+        if (data.code !== undefined && data.code !== 0) {
+          this.onError(`ASR error ${data.code}: ${data.message ?? ''}`);
+          return;
+        }
+        const text = data.result ?? '';
+        const isFinal = data.final === 1;
+        if (text) this.onResult(text, isFinal);
+      } catch {
+        // not JSON, ignore
+      }
+    };
+
+    ws.onerror = () => {
+      if (!this.stopped) this.onError('ASR WebSocket connection failed. Check network and Tencent credentials.');
+    };
+
+    ws.onclose = () => {
+      if (!this.stopped) this.onClose();
+    };
+
+    return ws;
+  }
+
+  private async startAudio(): Promise<void> {
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          sampleRate: 16000,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+
+      this.audioContext = new AudioContext({ sampleRate: 16000 });
+      const source = this.audioContext.createMediaStreamSource(this.stream);
+
+      // ScriptProcessorNode to capture raw PCM
+      // 4096 buffer = 4096 samples * 2 bytes (16-bit) = 8192 bytes per chunk
+      const processor = this.audioContext.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (e) => {
+        if (this.stopped || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        // Convert Float32 (-1.0 to 1.0) to Int16 PCM
+        const pcm = new Int16Array(input.length);
+        for (let i = 0; i < input.length; i++) {
+          const s = Math.max(-1, Math.min(1, input[i]));
+          pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+        // Send the raw PCM buffer to the ASR WebSocket
+        this.ws.send(pcm.buffer);
+      };
+      source.connect(processor);
+      processor.connect(this.audioContext.destination);
+      this.processor = processor;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.onError(`Microphone access failed: ${msg}`);
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.processor) {
+      this.processor.disconnect();
+      this.processor = null;
+    }
+    if (this.audioContext) {
+      try { void this.audioContext.close(); } catch { /* noop */ }
+      this.audioContext = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach(t => t.stop());
+      this.stream = null;
+    }
+    if (this.ws) {
+      try {
+        if (this.ws.readyState === WebSocket.OPEN) this.ws.close();
+      } catch { /* noop */ }
+      this.ws = null;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Hook                                                                */
 /* ------------------------------------------------------------------ */
 
 /**
- * Live voice conversation hook using Tencent Cloud TRTC for ASR
- * (streaming speech-to-text) and Tencent Cloud TTS for text-to-speech.
+ * Live voice conversation hook using Tencent Cloud ASR for
+ * speech-to-text and Tencent Cloud TTS for text-to-speech.
  *
- * Requires the following environment variables on the server:
- *   - TENCENT_SDK_APP_ID
- *   - TENCENT_SECRET_KEY
- *   - TENCENT_SECRET_ID
- *   - TENCENT_REGION
+ * ASR connects directly to Tencent's WebSocket ASR endpoint — no
+ * TRTC SDK or server-side relay needed.  The mic audio is streamed
+ * as raw 16 kHz PCM, and streaming transcription results arrive
+ * via the same WebSocket.
+ *
+ * TTS calls our /api/tts server route which proxies to Tencent's
+ * TextToVoice API.
  *
  * Falls back to browser SpeechRecognition / speechSynthesis when
  * Tencent credentials are not configured.
@@ -123,127 +264,112 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   const [interimTranscript, setInterim] = useState('');
   const [error, setError] = useState('');
 
-  const trtcRef = useRef<TRTCInstance | null>(null);
+  const asrRef = useRef<TencentAsrClient | null>(null);
   const ttsPlayerRef = useRef<TtsPlayer | null>(null);
   const onFinalRef = useRef(onFinalTranscript);
   const wantListeningRef = useRef(false);
   const speakingRef = useRef(false);
   const credRef = useRef<{ sdkAppId: string; userId: string; userSig: string } | null>(null);
-  const audioStreamRef = useRef<MediaStream | null>(null);
 
-  // Fallback: browser SpeechRecognition (used when TRTC isn't configured)
+  // Fallback: browser SpeechRecognition (used when Tencent isn't configured)
   const recognitionRef = useRef<unknown>(null);
+
+  // Ref to startAsr so the onClose callback can restart without circular dep
+  const startAsrRef = useRef<() => Promise<boolean>>(async () => false);
 
   useEffect(() => { onFinalRef.current = onFinalTranscript; }, [onFinalTranscript]);
 
   /** Fetch TRTC credentials (UserSig) from the server. */
   const fetchCreds = useCallback(async (): Promise<typeof credRef.current> => {
     if (credRef.current) return credRef.current;
-    const res = await fetch('/api/trtc-sig', { method: 'POST' });
-    if (!res.ok) return null;
-    const body = await res.json() as { sdkAppId: string; userId: string; userSig: string };
-    if (!body.sdkAppId || !body.userSig) return null;
-    credRef.current = body;
-    return body;
+    try {
+      const res = await fetch('/api/trtc-sig', { method: 'POST' });
+      if (!res.ok) return null;
+      const body = await res.json() as { sdkAppId: string; userId: string; userSig: string };
+      if (!body.sdkAppId || !body.userSig) return null;
+      credRef.current = body;
+      return body;
+    } catch {
+      return null;
+    }
   }, []);
 
-  /** Start mic recognition via TRTC SDK. */
-  const startTrtc = useCallback(async () => {
+  /** Start mic recognition via Tencent WebSocket ASR. */
+  const startAsr = useCallback(async (): Promise<boolean> => {
     setError('');
     setInterim('');
     wantListeningRef.current = true;
 
     const creds = await fetchCreds();
     if (!creds) {
-      setError('Tencent TRTC is not configured. Using browser voice instead.');
-      return false; // signal fallback
+      // No Tencent credentials — use browser fallback
+      return false;
     }
 
     try {
-      // Dynamically import the TRTC SDK (loaded only when needed)
-      const TRTCModule = await import('trtc-sdk-v5');
-      const TRTC = (TRTCModule as unknown as {
-        default?: { new(): TRTCInstance } | (() => TRTCInstance);
-        create?: () => TRTCInstance;
-        createClient?: () => TRTCInstance;
-      });
-      const Ctor = TRTC.default ?? TRTC;
-      const trtc: TRTCInstance | null = typeof Ctor === 'function'
-        ? 'prototype' in Ctor
-          ? new (Ctor as { new(): TRTCInstance })()
-          : (Ctor as () => TRTCInstance)()
-        : Ctor.create?.() ?? Ctor.createClient?.() ?? null;
-
-      if (!trtc) throw new Error('Failed to create TRTC instance');
-
-      trtcRef.current = trtc;
-
-      // Listen for ASR results (the TRTC recording bot sends custom messages)
-      const onMessage = (event: unknown) => {
-        if (speakingRef.current || !wantListeningRef.current) return;
-        // The ASR bot sends results via custom message or callback
-        // Format: { cmd: 'asr_result', data: '{"text":"...","isFinal":true}' }
-        const msg = (event as { data?: TRTCCallbackMessage })?.data as TRTCCallbackMessage | undefined;
-        if (!msg?.data) return;
-
-        try {
-          const asrData = JSON.parse(msg.data) as { text?: string; isFinal?: boolean };
-          if (asrData.isFinal) {
-            const text = asrData.text?.trim();
-            if (text) {
-              setInterim('');
-              onFinalRef.current(text);
+      const asr = new TencentAsrClient(
+        {
+          sdkAppId: parseInt(creds.sdkAppId, 10),
+          userId: creds.userId,
+          userSig: creds.userSig,
+          // 16k_en = English model; use 16k_zh for Chinese
+          engineModelType: lang.startsWith('zh') ? '16k_zh' : '16k_en',
+          voiceFormat: '1', // raw PCM
+          sampleRate: 16000,
+          needVad: 1, // enable voice activity detection
+        },
+        {
+          onResult: (text, isFinal) => {
+            if (speakingRef.current || !wantListeningRef.current) return;
+            if (isFinal) {
+              const trimmed = text.trim();
+              if (trimmed) {
+                setInterim('');
+                onFinalRef.current(trimmed);
+              }
+            } else {
+              setInterim(text);
             }
-          } else if (asrData.text) {
-            setInterim(asrData.text);
-          }
-        } catch {
-          // not JSON, ignore
-        }
-      };
-
-      trtc.on('onReceiveCustomMessage', onMessage);
-
-      // Enter room — use a random room ID
-      const roomId = Math.floor(Math.random() * 100000) + 1000;
-      await trtc.enterRoom({
-        sdkAppId: parseInt(creds.sdkAppId, 10),
-        userId: creds.userId,
-        userSig: creds.userSig,
-        roomId,
-        autoReceiveAudio: true,
-      });
-
-      // Start local microphone
-      await trtc.startLocalAudio('standard');
-
+          },
+          onError: (msg) => {
+            setError(msg);
+            wantListeningRef.current = false;
+            setState('idle');
+          },
+          onClose: () => {
+            if (wantListeningRef.current && !speakingRef.current) {
+              // WebSocket closed unexpectedly — try to restart
+              // (browser may have temporarily lost connection)
+              setTimeout(() => {
+                if (wantListeningRef.current && !speakingRef.current) {
+                  void startAsrRef.current();
+                }
+              }, 1000);
+            }
+          },
+        },
+      );
+      asrRef.current = asr;
       setState('listening');
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(`TRTC connection failed: ${msg}`);
+      setError(`ASR connection failed: ${msg}`);
       wantListeningRef.current = false;
       setState('idle');
       return false;
     }
-  }, [fetchCreds]);
+  }, [fetchCreds, lang]);
 
-  /** Stop TRTC. */
-  const stopTrtc = useCallback(() => {
+  // Keep the ref updated so onClose can restart without circular deps
+  useEffect(() => { startAsrRef.current = startAsr; }, [startAsr]);
+
+  /** Stop ASR. */
+  const stopAsr = useCallback(() => {
     wantListeningRef.current = false;
-    const trtc = trtcRef.current;
-    if (trtc) {
-      try {
-        trtc.off('onReceiveCustomMessage', () => {});
-        trtc.stopLocalAudio();
-        trtc.exitRoom();
-        trtc.destroy();
-      } catch { /* noop */ }
-      trtcRef.current = null;
-    }
-    if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach(t => t.stop());
-      audioStreamRef.current = null;
+    if (asrRef.current) {
+      asrRef.current.stop();
+      asrRef.current = null;
     }
     setState('idle');
     setInterim('');
@@ -255,7 +381,7 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     if (!clean) return;
 
     speakingRef.current = true;
-    stopTrtc();
+    stopAsr();
     setState('processing');
 
     try {
@@ -266,7 +392,8 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
       });
 
       if (!res.ok) {
-        throw new Error(`TTS failed: ${res.status}`);
+        const errBody = await res.json().catch(() => ({ error: 'TTS failed' }));
+        throw new Error(errBody.error ?? `TTS HTTP ${res.status}`);
       }
 
       const body = await res.json() as { audio: string[] };
@@ -281,7 +408,7 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
           speakingRef.current = false;
           ttsPlayerRef.current = null;
           if (wantListeningRef.current) {
-            void startTrtc();
+            void startAsr();
           } else {
             setState('idle');
           }
@@ -293,12 +420,12 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
       setError(`TTS error: ${msg}`);
       speakingRef.current = false;
       if (wantListeningRef.current) {
-        void startTrtc();
+        void startAsr();
       } else {
         setState('idle');
       }
     }
-  }, [startTrtc, stopTrtc]);
+  }, [startAsr, stopAsr]);
 
   const stopSpeaking = useCallback(() => {
     if (ttsPlayerRef.current) {
@@ -310,14 +437,14 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
 
   const start = useCallback(() => {
     void (async () => {
-      const ok = await startTrtc();
+      const ok = await startAsr();
       if (ok) return;
       // ── Fallback: browser SpeechRecognition ──
       if (typeof window === 'undefined') return;
       const Ctor = ('SpeechRecognition' in window ? SpeechRecognition : undefined)
         ?? ('webkitSpeechRecognition' in window ? webkitSpeechRecognition : undefined);
       if (!Ctor) {
-        setError('Live voice is not supported in this browser. Configure Tencent TRTC or try Chrome.');
+        setError('Live voice is not supported in this browser. Configure Tencent ASR or try Chrome.');
         return;
       }
       const rec = new Ctor();
@@ -372,13 +499,13 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
       try { rec.start(); } catch { /* already started */ }
       setState('listening');
     })();
-  }, [startTrtc, lang]);
+  }, [startAsr, lang]);
 
   const stop = useCallback(() => {
     wantListeningRef.current = false;
-    // Stop TRTC
-    if (trtcRef.current) {
-      stopTrtc();
+    // Stop Tencent ASR
+    if (asrRef.current) {
+      stopAsr();
     }
     // Stop fallback SpeechRecognition
     const rec = recognitionRef.current as SpeechRecognition | null;
@@ -390,15 +517,15 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     stopSpeaking();
     setState('idle');
     setInterim('');
-  }, [stopTrtc, stopSpeaking]);
+  }, [stopAsr, stopSpeaking]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       wantListeningRef.current = false;
-      if (trtcRef.current) {
-        try { trtcRef.current.destroy(); } catch { /* noop */ }
-        trtcRef.current = null;
+      if (asrRef.current) {
+        asrRef.current.stop();
+        asrRef.current = null;
       }
       const rec = recognitionRef.current as SpeechRecognition | null;
       if (rec) {
@@ -412,7 +539,5 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     };
   }, []);
 
-  // We can't know if TRTC is configured until we fetch credentials,
-  // so we report supported = true (fallback covers unsupported cases).
-  return { supported: true, state, interimTranscript: interimTranscript, error, start, stop, speak, stopSpeaking };
+  return { supported: true, state, interimTranscript, error, start, stop, speak, stopSpeaking };
 }

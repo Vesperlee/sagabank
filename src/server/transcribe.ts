@@ -1,6 +1,10 @@
 /// <reference types="node" />
+import { getTencentConfig } from './tencentSig';
+import { transcribeAudio } from './tencentAsr';
+
 type HandlerOptions = {
-  apiKey?: () => string | undefined;
+  /** Tencent config provider (override for tests). */
+  config?: () => ReturnType<typeof getTencentConfig>;
   appOrigin?: () => string | undefined;
   fetch?: typeof fetch;
   now?: () => number;
@@ -9,7 +13,6 @@ type HandlerOptions = {
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BODY_BYTES = MAX_FILE_BYTES + 16 * 1024;
-const MODEL = 'whisper-1';
 const AUDIO_TYPES: Record<string, readonly string[]> = {
   mp3: ['audio/mpeg', 'audio/mp3'],
   mp4: ['audio/mp4', 'video/mp4'],
@@ -62,7 +65,7 @@ async function readAudioForm(request: Request, contentType: string): Promise<For
 export function createTranscriptionHandler(options: HandlerOptions = {}) {
   const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
-  const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY);
+  const getConfig = options.config ?? getTencentConfig;
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
   let windowStart = now();
   let requests = 0;
@@ -99,8 +102,13 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     if (!Object.hasOwn(AUDIO_TYPES, extension) || !AUDIO_TYPES[extension].includes(mime)) {
       return json({ error: 'Use an MP3, MP4, MPEG, MPGA, M4A, WAV or WebM audio recording.' }, 415);
     }
-    const key = apiKey()?.trim();
-    if (!key) return json({ error: 'Voice input needs an API key in the server configuration.' }, 503);
+
+    // Read Tencent credentials
+    const config = getConfig();
+    if (!config || !config.secretId) {
+      return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
+    }
+
     if (now() - windowStart >= 60_000) { requests = 0; windowStart = now(); }
     if (requests >= 10 || active >= 2) {
       return json({ error: 'Voice input is busy. Please wait a minute and try again.' }, 429, { 'Retry-After': '60' });
@@ -113,36 +121,35 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     if (request.signal.aborted) controller.abort();
     const timeout = setTimeout(abort, options.timeoutMs ?? 45_000);
     try {
-      const upload = new FormData();
-      upload.set('file', file, `recording.${extension}`);
-      upload.set('model', MODEL);
-      const result = await fetchProvider('https://nano-gpt.com/api/v1/audio/transcriptions', {
-        method: 'POST',
-        // The runtime supplies the multipart boundary. Neither the key nor demo access code enters the body.
-        headers: { Authorization: `Bearer ${key}` },
-        body: upload,
-        signal: controller.signal,
+      // Read file bytes and base64-encode for Tencent Flash ASR
+      const fileBlob = file as Blob;
+      const arrayBuffer = await fileBlob.arrayBuffer();
+      const audioBase64 = Buffer.from(arrayBuffer).toString('base64');
+
+      const result = await transcribeAudio(audioBase64, mime, {
+        secretId: config.secretId,
+        secretKey: config.secretKey,
+        region: config.region,
+        fetch: fetchProvider,
       });
-      if (!result.ok) {
-        // Provider diagnostics can contain credentials or internal details. Never forward their bodies.
-        if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
-        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to transcription. Check model access with your provider.' }, 503);
-        if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
-        if (result.status === 400 || result.status === 415) return json({ error: 'The speech service could not read this audio. Please record again.' }, 422);
-        return json({ error: 'The speech service could not respond. Please try again shortly.' }, 502);
-      }
-      const data: unknown = await result.json();
-      if (!data || typeof data !== 'object' || !('text' in data) || typeof data.text !== 'string' || !data.text.trim()) {
+
+      const text = result.text.trim();
+      if (!text) {
         return json({ error: 'No speech was recognized. Please record again or type your message.' }, 502);
       }
-      const text = data.text.trim();
       if (text.length > 2000) return json({ error: 'The transcript is too long. Please record a shorter message.' }, 422);
       // A transcript is a draft, never a chat submission or an approval.
       return json({ text });
-    } catch {
-      return controller.signal.aborted
-        ? json({ error: 'Transcription took too long. Please try again.' }, 504)
-        : json({ error: 'Unable to reach the speech service. Check the connection and try again.' }, 502);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return json({ error: 'Transcription took too long. Please try again.' }, 504);
+      }
+      // Never leak Tencent credentials or internal error details
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('not configured')) {
+        return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
+      }
+      return json({ error: 'Unable to reach the speech service. Check the connection and try again.' }, 502);
     } finally {
       clearTimeout(timeout);
       request.signal.removeEventListener('abort', abort);

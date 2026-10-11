@@ -3,14 +3,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTranscriptionHandler as configureTranscriptionHandler } from '../src/server/transcribe';
 
-const testKey = 'test-only-transcription-key';
+const testConfig = {
+  sdkAppId: '1400000000',
+  secretKey: 'test-secret-key',
+  secretId: 'test-secret-id',
+  region: 'ap-singapore',
+  ttsVoiceType: '1010',
+};
 const endpoint = 'http://localhost:8081/api/transcribe';
 const fileLimit = 5 * 1024 * 1024;
 
 function handler(options: Parameters<typeof configureTranscriptionHandler>[0] = {}) {
   return configureTranscriptionHandler({
-    apiKey: () => testKey, appOrigin: () => undefined,
-    fetch: async () => Response.json({ text: 'Open my cards.' }),
+    config: () => testConfig,
+    appOrigin: () => undefined,
+    fetch: async () => Response.json({ Response: { Result: 'Open my cards.' } }),
     ...options,
   });
 }
@@ -36,31 +43,33 @@ async function assertError(response: Response, status: number) {
   assert.deepEqual(Object.keys(body), ['error']);
   assert.equal(typeof body.error, 'string');
   assert.ok(body.error.length > 0);
-  assert.ok(!body.error.includes(testKey));
+  assert.ok(!body.error.includes(testConfig.secretId));
+  assert.ok(!body.error.includes(testConfig.secretKey));
   return body.error as string;
 }
 
-test('transcribes with the fixed model and server key only in authorization, returning only a draft transcript', async () => {
+test('transcribes via Tencent Flash ASR with credentials only in signed headers, returning only a draft transcript', async () => {
   let calls = 0;
   const post = handler({
-    apiKey: () => ` ${testKey} `,
+    config: () => testConfig,
     fetch: async (url, init) => {
       calls += 1;
-      assert.equal(url, 'https://nano-gpt.com/api/v1/audio/transcriptions');
+      assert.equal(url, 'https://asr.tencentcloudapi.com');
       assert.equal(init?.method, 'POST');
-      assert.deepEqual([...new Headers(init?.headers)], [['authorization', `Bearer ${testKey}`]]);
       assert.ok(init?.signal instanceof AbortSignal);
-      assert.ok(init?.body instanceof FormData);
-      const upload = init.body;
-      assert.deepEqual([...upload.keys()], ['file', 'model']);
-      assert.equal(upload.get('model'), 'whisper-1');
-      const file = upload.get('file');
-      assert.ok(file && typeof file !== 'string');
-      assert.equal(file.name, 'recording.webm');
-      assert.equal(file.type, 'audio/webm;codecs=opus');
-      assert.equal(file.size, 8);
-      assert.ok(!JSON.stringify([...upload]).includes(testKey));
-      return Response.json({ text: '  Send Alex $25.  ', action: { type: 'execute_transfer' }, internal: testKey });
+      assert.ok(init?.body instanceof String || typeof init?.body === 'string');
+      // Verify the body contains base64 audio data and Tencent API params
+      const body = JSON.parse(init.body as string);
+      assert.equal(body.EngineModelType, '16k_en');
+      assert.ok(body.Data); // base64 audio
+      assert.ok(body.VoiceFormat); // format code
+      // Verify the Authorization header uses TC3-HMAC-SHA256 (no raw key)
+      const auth = (init.headers as Record<string, string>).Authorization ?? (init.headers as Headers).get('Authorization');
+      assert.ok(auth?.startsWith('TC3-HMAC-SHA256 '));
+      assert.ok(!auth?.includes(testConfig.secretKey));
+      assert.ok(!JSON.stringify(body).includes(testConfig.secretId));
+      assert.ok(!JSON.stringify(body).includes(testConfig.secretKey));
+      return Response.json({ Response: { Result: '  Send Alex $25.  ', AudioDuration: 2 } });
     },
   });
   const response = await post(request(audioForm('private-user-filename.webm', 'audio/webm;codecs=opus')));
@@ -72,7 +81,7 @@ test('transcribes with the fixed model and server key only in authorization, ret
 
 test('accepts documented audio formats and exactly 5 MiB with a 2000-character transcript', async () => {
   let calls = 0;
-  const post = handler({ fetch: async () => { calls += 1; return Response.json({ text: 'x'.repeat(2000) }); } });
+  const post = handler({ fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'x'.repeat(2000) } }); } });
   for (const [name, type] of [
     ['voice.mp3', 'audio/mpeg'], ['voice.MP4', 'video/mp4'], ['voice.mpeg', 'audio/mpeg'],
     ['voice.mpga', 'audio/mpeg'], ['voice.m4a', 'audio/mp4'], ['voice.wav', 'audio/x-wav'], ['voice.webm', 'audio/webm'],
@@ -86,13 +95,13 @@ test('accepts documented audio formats and exactly 5 MiB with a 2000-character t
 
 test('rejects missing, empty, duplicated, extra-field and unsupported audio before a provider call', async () => {
   let calls = 0;
-  const post = handler({ fetch: async () => { calls += 1; return Response.json({ text: 'Forbidden' }); } });
+  const post = handler({ fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'Forbidden' } }); } });
   const missing = new FormData();
   const textField = new FormData(); textField.set('file', 'not an audio file');
   const wrongField = new FormData(); wrongField.set('audio', new Blob(['audio'], { type: 'audio/webm' }), 'voice.webm');
   const duplicate = audioForm(); duplicate.append('file', new Blob(['audio'], { type: 'audio/webm' }), 'second.webm');
   const selectedModel = audioForm(); selectedModel.append('model', 'attacker-selected-model');
-  const suppliedKey = audioForm(); suppliedKey.append('apiKey', testKey);
+  const suppliedKey = audioForm(); suppliedKey.append('apiKey', testConfig.secretId);
   for (const form of [missing, textField, wrongField, duplicate, selectedModel, suppliedKey, audioForm('empty.webm', 'audio/webm', 0)]) {
     await assertError(await post(request(form)), 400);
   }
@@ -105,7 +114,7 @@ test('rejects missing, empty, duplicated, extra-field and unsupported audio befo
 
 test('bounds file sizes and raw multipart bytes, including streaming input without content length', async () => {
   let calls = 0;
-  const post = handler({ fetch: async () => { calls += 1; return Response.json({ text: 'Forbidden' }); } });
+  const post = handler({ fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'Forbidden' } }); } });
   await assertError(await post(request(audioForm('voice.webm', 'audio/webm', fileLimit + 1))), 413);
   await assertError(await post(request(audioForm(), { headers: { 'Content-Length': String(fileLimit + 16 * 1024 + 1) } })), 413);
   let cancelled = false;
@@ -126,7 +135,7 @@ test('bounds file sizes and raw multipart bytes, including streaming input witho
 
 test('rejects malformed multipart, incorrect methods and content types without a provider call', async () => {
   let calls = 0;
-  const post = handler({ fetch: async () => { calls += 1; return Response.json({ text: 'Forbidden' }); } });
+  const post = handler({ fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'Forbidden' } }); } });
   const getResponse = await post(new Request(endpoint));
   await assertError(getResponse, 405);
   assert.equal(getResponse.headers.get('Allow'), 'POST');
@@ -140,7 +149,7 @@ test('enforces public origin for proxy requests and permits native requests with
   let calls = 0;
   const post = handler({
     appOrigin: () => 'https://digibank.example',
-    fetch: async () => { calls += 1; return Response.json({ text: 'Allowed' }); },
+    fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'Allowed' } }); },
   });
   const base = { url: 'http://internal-proxy:3000/api/transcribe' };
   for (const origin of ['https://foreign.example', 'https://digibank.example.attacker.example', 'http://internal-proxy:3000']) {
@@ -152,32 +161,29 @@ test('enforces public origin for proxy requests and permits native requests with
   assert.equal(calls, 2);
 });
 
-test('requires a configured server API key', async () => {
+test('requires configured Tencent credentials', async () => {
   let calls = 0;
-  const provider: typeof fetch = async () => { calls += 1; return Response.json({ text: 'Allowed' }); };
-  for (const key of [undefined, '  ']) {
-    await assertError(await handler({ apiKey: () => key, fetch: provider })(request()), 503);
+  const provider: typeof fetch = async () => { calls += 1; return Response.json({ Response: { Result: 'Allowed' } }); };
+  for (const config of [null, { ...testConfig, secretId: '' }]) {
+    await assertError(await handler({ config: () => config as typeof testConfig | null, fetch: provider })(request()), 503);
   }
   assert.equal(calls, 0);
 });
 
-test('sanitizes all provider error bodies and maps authentication, quota, format and service errors', async () => {
-  for (const [providerStatus, clientStatus, message] of [
-    [401, 503, /API key/], [403, 503, /model access/], [404, 503, /model access/],
-    [429, 429, /billing and quota/], [400, 422, /could not read/], [415, 422, /could not read/], [500, 502, /could not respond/],
-  ] as const) {
-    const post = handler({ fetch: async () => new Response(`Sensitive provider details: ${testKey}`, { status: providerStatus }) });
-    assert.match(await assertError(await post(request()), clientStatus), message);
-  }
+test('sanitizes Tencent error bodies and maps service errors', async () => {
+  // Tencent API returns errors inside Response.Error
+  const errorBody = JSON.stringify({ Response: { Error: { Code: 'InternalError', Message: `Sensitive: ${testConfig.secretId}` } } });
+  const post = handler({ fetch: async () => new Response(errorBody, { status: 200 }) });
+  await assertError(await post(request()), 502);
 });
 
-test('rejects empty or malformed provider transcripts and never truncates a long transcript into a command', async () => {
-  for (const body of [null, [], {}, { text: 123 }, { text: '' }, { text: ' \n ' }]) {
+test('rejects empty or malformed Tencent transcripts and never truncates a long transcript into a command', async () => {
+  for (const body of [null, [], {}, { Response: {} }, { Response: { Result: '' } }, { Response: { Result: ' \n ' } }]) {
     await assertError(await handler({ fetch: async () => Response.json(body) })(request()), 502);
   }
-  await assertError(await handler({ fetch: async () => new Response(`Invalid JSON ${testKey}`) })(request()), 502);
-  await assertError(await handler({ fetch: async () => { throw new Error(`Private failure ${testKey}`); } })(request()), 502);
-  assert.match(await assertError(await handler({ fetch: async () => Response.json({ text: 'x'.repeat(2001) }) })(request()), 422), /too long/);
+  await assertError(await handler({ fetch: async () => new Response(`Invalid JSON ${testConfig.secretId}`) })(request()), 502);
+  await assertError(await handler({ fetch: async () => { throw new Error(`Private failure ${testConfig.secretId}`); } })(request()), 502);
+  assert.match(await assertError(await handler({ fetch: async () => Response.json({ Response: { Result: 'x'.repeat(2001) } }) })(request()), 422), /too long/);
 });
 
 test('aborts timed-out requests and makes their active slots reusable', async () => {
@@ -187,9 +193,9 @@ test('aborts timed-out requests and makes their active slots reusable', async ()
     timeoutMs: 5,
     fetch: async (_url, init) => {
       calls += 1;
-      if (calls > 1) return Response.json({ text: 'Recovered' });
+      if (calls > 1) return Response.json({ Response: { Result: 'Recovered' } });
       signal = init?.signal;
-      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error(testKey)), { once: true }));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error(testConfig.secretId)), { once: true }));
     },
   });
   await assertError(await post(request()), 504);
@@ -206,7 +212,7 @@ test('propagates client cancellation to transcription', async () => {
     fetch: async (_url, init) => {
       signal = init?.signal;
       notifyStarted();
-      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error(testKey)), { once: true }));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error(testConfig.secretId)), { once: true }));
     },
   });
   const response = post(request(audioForm(), { signal: controller.signal }));
@@ -219,7 +225,7 @@ test('propagates client cancellation to transcription', async () => {
 test('limits recordings to ten provider requests per minute and resets its window', async () => {
   let now = 1000;
   let calls = 0;
-  const post = handler({ now: () => now, fetch: async () => { calls += 1; return Response.json({ text: 'Allowed' }); } });
+  const post = handler({ now: () => now, fetch: async () => { calls += 1; return Response.json({ Response: { Result: 'Allowed' } }); } });
   for (let index = 0; index < 10; index += 1) assert.equal((await post(request())).status, 200);
   const limited = await post(request());
   await assertError(limited, 429);
@@ -242,10 +248,10 @@ test('permits only two concurrent transcriptions and releases slots after a prov
   await started;
   await assertError(await post(request()), 429);
   assert.equal(pending.length, 2);
-  pending.forEach((resolve) => resolve(new Response(testKey, { status: 500 })));
+  pending.forEach((resolve) => resolve(new Response(testConfig.secretId, { status: 500 })));
   for (const response of await Promise.all(first)) await assertError(response, 502);
   const next = post(request());
   while (pending.length < 3) await new Promise<void>((resolve) => setImmediate(resolve));
-  pending[2](Response.json({ text: 'Recovered' }));
+  pending[2](Response.json({ Response: { Result: 'Recovered' } }));
   assert.equal((await next).status, 200);
 });
