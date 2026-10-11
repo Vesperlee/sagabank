@@ -452,14 +452,29 @@ test('validates transfer details and available balance before offering any criti
     assert.match(body.reply, /No money has been sent/);
     assert.ok(!body.reply.includes('Money sent.'));
   }
-  const handler = createChatHandler({ apiKey: () => testKey, fetch: async (_url, init) => {
+  // Transfers exceeding 50% of balance are denied by the verification
+  // agent and the customer is referred to a live customer service number.
+  const denyHandler = createChatHandler({ apiKey: () => testKey, fetch: async (_url, init) => {
     const payload = JSON.parse(String(init?.body));
-    // Distinguish Planner call from Validator call by checking for tools
     if (payload.tools) return toolResponse(functionCall('prepare_transfer', { ...base, amount: '1234.56' }));
-    // Validator call — return a matching interpretation
     return validatorResponse([{ intentType: 'prepare_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 123456, note: '' } }]);
   } });
-  assert.equal((await (await handler(request())).json()).action.transfer.amountCents, 123456, 'exact available balance is permitted for approval');
+  const denyBody = await (await denyHandler(request())).json();
+  assert.deepEqual(Object.keys(denyBody), ['reply', 'validation'], 'denied transfer returns no action');
+  assert.ok(!denyBody.action, 'denied transfer must not produce an action');
+  assert.equal(denyBody.validation.verdict, 'deny');
+  assert.match(denyBody.reply, /1800-555-0182/, 'denial refers customer to customer service number');
+  assert.match(denyBody.reply, /No money has been sent/);
+  assert.ok(!denyBody.reply.includes('Money sent.'));
+
+  // Transfers at or below 50% of balance are permitted for approval.
+  const permitHandler = createChatHandler({ apiKey: () => testKey, fetch: async (_url, init) => {
+    const payload = JSON.parse(String(init?.body));
+    if (payload.tools) return toolResponse(functionCall('prepare_transfer', { ...base, amount: '600.00' }));
+    return validatorResponse([{ intentType: 'prepare_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 60000, note: '' } }]);
+  } });
+  const permitBody = await (await permitHandler(request())).json();
+  assert.equal(permitBody.action.transfer.amountCents, 60000, 'transfer at ~49% of balance is permitted for approval');
 });
 
 test('freezing or unfreezing only prepares a request and uses optional current card state', async () => {

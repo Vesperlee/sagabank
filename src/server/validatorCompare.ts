@@ -343,32 +343,45 @@ export interface AbnormalTransferContext {
   frequencyWindowMs?: number;
   /** Max transfers allowed within the window before flagging (default: 3). */
   frequencyThreshold?: number;
+  /** Proportion of balance that triggers a denial (default: 0.5 = 50%). */
+  proportionThreshold?: number;
 }
 
 export interface AbnormalTransferResult {
+  /** True if the transfer is flagged for frequency-based freezing. */
   flagged: boolean;
   reasons: string[];
+  /** True if the transfer is denied outright (proportion > threshold). */
+  deny: boolean;
+  /** Human-readable reason for the denial. */
+  denyReason?: string;
 }
 
 /**
  * Deterministic abnormal-transfer detection — does NOT use the LLM.
  *
- * Flags a transfer draft if the user has made too many transfers in a
- * short time window (default: ≥3 transfers within 10 minutes).
+ * 1. **Frequency freeze**: the user has made too many transfers in a
+ *    short time window (default: ≥3 within 10 minutes). The transfer is
+ *    frozen for clarification.
  *
- * Note: proportion-of-balance checking is intentionally NOT performed
- * here. Transfers that exceed the available balance are already
- * rejected by `validateTransfer` in the business-logic layer, and
- * large-but-affordable transfers are legitimate banking actions.
+ * 2. **Proportion denial**: the transfer amount exceeds 50% of the
+ *    current balance. The transfer is **denied** (not offered for
+ *    approval) and the user is referred to a live customer service
+ *    number, because large-proportion transfers carry elevated fraud
+ *    risk that warrants human review.
  */
 export function checkAbnormalTransfer(
   draft: PlannerDraft,
   ctx: AbnormalTransferContext,
 ): AbnormalTransferResult {
   const reasons: string[] = [];
+  let deny = false;
+  let denyReason: string | undefined;
 
   if (draft.intentType === 'prepare_transfer' && draft.transfer) {
-    // ── Frequency check ──
+    const amount = draft.transfer.amountCents;
+
+    // ── Frequency check (freeze) ──
     const windowMs = ctx.frequencyWindowMs ?? 10 * 60 * 1000;
     const maxInWindow = ctx.frequencyThreshold ?? 3;
     const now = Date.now();
@@ -379,9 +392,22 @@ export function checkAbnormalTransfer(
         `This exceeds the limit of ${maxInWindow} per ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}.`,
       );
     }
+
+    // ── Proportion check (deny) ──
+    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
+    if (ctx.balanceCents > 0) {
+      const proportion = amount / ctx.balanceCents;
+      if (proportion > proportionThreshold) {
+        deny = true;
+        denyReason =
+          `This transfer of SGD ${(amount / 100).toFixed(2)} represents ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
+          `(threshold: ${(proportionThreshold * 100).toFixed(0)}%). For your security, transfers exceeding ${(proportionThreshold * 100).toFixed(0)}% of your balance require additional verification. ` +
+          `Please call our customer service team at 1800-555-0182 to complete this transfer with a representative.`;
+      }
+    }
   }
 
-  return { flagged: reasons.length > 0, reasons };
+  return { flagged: reasons.length > 0, reasons, deny, denyReason };
 }
 
 /* ------------------------------------------------------------------ */

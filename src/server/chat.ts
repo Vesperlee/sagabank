@@ -18,11 +18,13 @@ type ChatInput = {
   recentTransfers?: RecentTransfer[];
 };
 type ValidatorResult = {
-  verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy';
+  verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy' | 'deny';
   freezeReason?: string;
   clarifyingQuestion?: string;
   field_checks?: { field: string; match: boolean; plannerValue: unknown; validatorValue: unknown }[];
   abnormalReasons?: string[];
+  /** Present when the verdict is 'deny' — the human-readable denial message. */
+  denyReason?: string;
 };
 
 type ChatReply = {
@@ -319,10 +321,21 @@ async function runValidator(
   const draft = actionToPlannerDraft(action);
 
   // ── Deterministic abnormal-transfer check (no LLM) ──
-  // Runs in parallel with the LLM validator. Flags:
-  //   1. Too many transfers in a short window (frequency)
-  //   2. Transfer amount is a large proportion of balance (proportion)
+  // Runs before the LLM validator to short-circuit on hard denials.
+  //   1. Proportion denial: amount > 50% of balance → deny outright
+  //      and refer the customer to a live customer service number.
+  //   2. Frequency freeze: too many transfers in a short window →
+  //      freeze for clarification (checked alongside the LLM below).
   const abnormal = checkAbnormalTransfer(draft, { balanceCents, recentTransfers });
+
+  // Hard denial — skip the LLM validator entirely.
+  if (abnormal.deny) {
+    return {
+      verdict: 'deny' as const,
+      denyReason: abnormal.denyReason,
+      ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
+    };
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -374,8 +387,24 @@ async function runValidator(
   };
 }
 
-/** Build a human-readable freeze message for the chat reply. */
-function freezeReply(validation: ValidatorResult): string {
+/** Build a human-readable message for a freeze or deny verdict. */
+function validationReply(validation: ValidatorResult): string {
+  // ── Deny verdict: proportion > 50% of balance ──
+  // The transfer is not offered for approval. Instead, the customer is
+  // referred to a live customer service number to complete the transfer
+  // with a human representative.
+  if (validation.verdict === 'deny') {
+    const denyText = validation.denyReason ?? 'This transfer has been denied for security reasons.';
+    const abnormal = validation.abnormalReasons ?? [];
+    const parts = [`🚫 ${denyText}`];
+    if (abnormal.length > 0) {
+      parts.push(`Abnormal activity checks:\n${abnormal.map(r => `  ⚠ ${r}`).join('\n')}`);
+    }
+    parts.push('No money has been sent.');
+    return parts.join('\n\n');
+  }
+
+  // ── Freeze verdicts (ambiguity / discrepancy) ──
   const freezeText = validation.clarifyingQuestion ?? validation.freezeReason ?? 'The validator flagged this transaction for review.';
   const mismatches = validation.field_checks?.filter(c => !c.match) ?? [];
   const abnormal = validation.abnormalReasons ?? [];
@@ -634,7 +663,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         const validation = await runValidator(transcript, reply.action, key, fetchProvider, input.balanceCents, input.recentTransfers ?? []);
         if (validation.verdict !== 'pass') {
           logSecurityEvent('output_validation', `validator_${validation.verdict}`, sanitizeResult.sanitized, sessionId);
-          return json({ reply: freezeReply(validation), validation });
+          return json({ reply: validationReply(validation), validation });
         }
         return json({ ...reply, validation });
       }
