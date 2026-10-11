@@ -16,9 +16,9 @@ export const POST = async function POST(request: Request): Promise<Response> {
   }
 
   const config = getTencentConfig();
-  if (!config || !config.secretId) {
+  if (!config || !config.secretId || !config.cloudSecretKey) {
     return Response.json(
-      { error: 'Tencent TTS is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY in .env.local' },
+      { error: 'Tencent TTS is not configured. Set TENCENT_SECRET_ID and TENCENT_CLOUD_SECRET_KEY in .env.local' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
@@ -38,7 +38,7 @@ export const POST = async function POST(request: Request): Promise<Response> {
   try {
     const audio = await synthesizeLongSpeech(text, {
       secretId: config.secretId,
-      secretKey: config.secretKey,
+      secretKey: config.cloudSecretKey,
       region: config.region,
       voiceType: config.ttsVoiceType,
     });

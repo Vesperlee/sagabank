@@ -107,10 +107,10 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       return json({ error: 'Use an MP3, MP4, MPEG, MPGA, M4A, WAV or WebM audio recording.' }, 415);
     }
 
-    // Read Tencent credentials — need sdkAppId and secretKey for UserSig
+    // Read Tencent credentials — need secretId + cloudSecretKey for RTASR
     const config = getConfig();
-    if (!config || !config.sdkAppId || !config.secretKey) {
-      return json({ error: 'Tencent ASR is not configured. Set TENCENT_SDK_APP_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
+    if (!config || !config.secretId || !config.cloudSecretKey || !config.sdkAppId) {
+      return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_CLOUD_SECRET_KEY in .env.local' }, 503);
     }
 
     if (now() - windowStart >= 60_000) { requests = 0; windowStart = now(); }
@@ -131,8 +131,9 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       const audioBuffer = Buffer.from(arrayBuffer);
 
       const result = await transcribe(audioBuffer, mime, {
+        secretId: config.secretId,
+        cloudSecretKey: config.cloudSecretKey,
         sdkAppId: config.sdkAppId,
-        secretKey: config.secretKey,
         signal: controller.signal,
       });
 
@@ -150,7 +151,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
       // Never leak Tencent credentials or internal error details
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes('not configured')) {
-        return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_SECRET_KEY in .env.local' }, 503);
+        return json({ error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_CLOUD_SECRET_KEY in .env.local' }, 503);
       }
       return json({ error: 'Unable to reach the speech service. Check the connection and try again.' }, 502);
     } finally {

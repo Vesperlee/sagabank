@@ -60,21 +60,32 @@ export function genUserSig(
 }
 
 /**
- * Read Tencent TRTC credentials from the environment.
- * Returns null if credentials are not configured.
+ * Read Tencent credentials from the environment.
+ *
+ * Two key pairs are used:
+ *  - TRTC SecretKey (TENCENT_SECRET_KEY)       — for UserSig generation
+ *  - Cloud API SecretKey (TENCENT_CLOUD_SECRET_KEY) — for TC3-HMAC-SHA256
+ *    signing (TTS) and RTASR WebSocket signatures (ASR).
+ *
+ * If TENCENT_CLOUD_SECRET_KEY is not set, falls back to TENCENT_SECRET_KEY
+ * (works only when the same key is used for both TRTC and Cloud API).
+ *
+ * Returns null if the essential credentials are not configured.
  */
 export function getTencentConfig(): {
   sdkAppId: string;
   secretKey: string;
+  cloudSecretKey: string;
   secretId: string;
   region: string;
   ttsVoiceType: string;
 } | null {
   const sdkAppId = process.env.TENCENT_SDK_APP_ID?.trim();
   const secretKey = process.env.TENCENT_SECRET_KEY?.trim();
+  const cloudSecretKey = process.env.TENCENT_CLOUD_SECRET_KEY?.trim() || secretKey || '';
   const secretId = process.env.TENCENT_SECRET_ID?.trim();
   const region = process.env.TENCENT_REGION?.trim() || 'ap-singapore';
   const ttsVoiceType = process.env.TENCENT_TTS_VOICE_TYPE?.trim() || '1010';
   if (!sdkAppId || !secretKey) return null;
-  return { sdkAppId, secretKey, secretId: secretId || '', region, ttsVoiceType };
+  return { sdkAppId, secretKey, cloudSecretKey, secretId: secretId || '', region, ttsVoiceType };
 }

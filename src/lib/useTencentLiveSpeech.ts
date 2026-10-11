@@ -88,12 +88,15 @@ class TtsPlayer {
  * @see https://cloud.tencent.com/document/product/1093/48982
  */
 
-const ASR_WS_URL = 'wss://asr.cloud.tencent.com/asr/v2/';
+const ASR_WS_URL = 'wss://asr.cloud.tencent.com/asr/v2';
 
 interface AsrConfig {
-  sdkAppId: number;
-  userId: string;
-  userSig: string;
+  sdkAppId: string;
+  secretId: string;
+  timestamp: number;
+  expired: number;
+  signature: string;
+  voiceId: string;
   engineModelType: string;
   voiceFormat: string;
   sampleRate: number;
@@ -126,19 +129,19 @@ class TencentAsrClient {
 
   private createWs(config: AsrConfig): WebSocket {
     const params = new URLSearchParams({
-      userid: config.userId,
-      usersig: config.userSig,
-      'engine-model-type': config.engineModelType,
-      'voice-format': config.voiceFormat,
-      'sample-rate': String(config.sampleRate),
-      'needvad': String(config.needVad),
-      'filter-dirty': '0',
-      'filter-pinyin': '0',
-      'convert_num_mode': '1',
-      'word-info': '0',
+      secretid: config.secretId,
+      timestamp: String(config.timestamp),
+      expired: String(config.expired),
+      voice_id: config.voiceId,
+      engine_model_type: config.engineModelType,
+      voice_format: config.voiceFormat,
+      needvad: String(config.needVad),
+      filter_dirty: '0',
+      filter_pinyin: '0',
+      convert_num_mode: '1',
     });
-    // The SDK App ID goes in the path, not the query string
-    const url = `${ASR_WS_URL}/${config.sdkAppId}?${params.toString()}`;
+    // signature must be appended after URLSearchParams (which would encode it)
+    const url = `${ASR_WS_URL}/${config.sdkAppId}?${params.toString()}&signature=${encodeURIComponent(config.signature)}`;
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
 
@@ -269,7 +272,14 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   const onFinalRef = useRef(onFinalTranscript);
   const wantListeningRef = useRef(false);
   const speakingRef = useRef(false);
-  const credRef = useRef<{ sdkAppId: string; userId: string; userSig: string } | null>(null);
+  const credRef = useRef<{
+    sdkAppId: string;
+    secretId: string;
+    timestamp: number;
+    expired: number;
+    signature: string;
+    voiceId: string;
+  } | null>(null);
 
   // Fallback: browser SpeechRecognition (used when Tencent isn't configured)
   const recognitionRef = useRef<unknown>(null);
@@ -279,15 +289,14 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
 
   useEffect(() => { onFinalRef.current = onFinalTranscript; }, [onFinalTranscript]);
 
-  /** Fetch TRTC credentials (UserSig) from the server. */
+  /** Fetch RTASR credentials (Cloud API signature) from the server. */
   const fetchCreds = useCallback(async (): Promise<typeof credRef.current> => {
-    if (credRef.current) return credRef.current;
+    // Always fetch fresh — the signature has a 1-minute expiry
     try {
       const res = await fetch('/api/trtc-sig', { method: 'POST' });
       if (!res.ok) return null;
-      const body = await res.json() as { sdkAppId: string; userId: string; userSig: string };
-      if (!body.sdkAppId || !body.userSig) return null;
-      credRef.current = body;
+      const body = await res.json() as typeof credRef.current;
+      if (!body?.sdkAppId || !body?.signature) return null;
       return body;
     } catch {
       return null;
@@ -309,9 +318,12 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     try {
       const asr = new TencentAsrClient(
         {
-          sdkAppId: parseInt(creds.sdkAppId, 10),
-          userId: creds.userId,
-          userSig: creds.userSig,
+          sdkAppId: creds.sdkAppId,
+          secretId: creds.secretId,
+          timestamp: creds.timestamp,
+          expired: creds.expired,
+          signature: creds.signature,
+          voiceId: creds.voiceId,
           // 16k_en = English model; use 16k_zh for Chinese
           engineModelType: lang.startsWith('zh') ? '16k_zh' : '16k_en',
           voiceFormat: '1', // raw PCM

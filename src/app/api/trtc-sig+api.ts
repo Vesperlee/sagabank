@@ -1,13 +1,23 @@
-import { getTencentConfig, genUserSig } from '../../server/tencentSig';
+import { getTencentConfig } from '../../server/tencentSig';
+import { genAsrSignature } from '../../server/tencentAsr';
 
 /**
- * Returns a Tencent TRTC UserSig for the current session.
+ * POST /api/trtc-sig
  *
- * The client calls this before entering a TRTC room. The SDKAppID,
- * userId, and userSig are then passed to the TRTC client SDK to
- * establish a connection.
+ * Returns Tencent RTASR WebSocket credentials for the client to use
+ * when connecting to the streaming ASR endpoint.
  *
- * The SecretKey never leaves the server.
+ * The client receives: sdkAppId, secretId, timestamp, expired, signature,
+ * voiceId. The SecretKey never leaves the server.
+ *
+ * Response: {
+ *   sdkAppId: string,
+ *   secretId: string,
+ *   timestamp: number,
+ *   expired: number,
+ *   signature: string,
+ *   voiceId: string,
+ * }
  */
 export const POST = async function POST(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
@@ -15,29 +25,39 @@ export const POST = async function POST(request: Request): Promise<Response> {
   }
 
   const config = getTencentConfig();
-  if (!config) {
+  if (!config || !config.secretId || !config.cloudSecretKey) {
     return Response.json(
-      { error: 'Tencent TRTC is not configured. Set TENCENT_SDK_APP_ID and TENCENT_SECRET_KEY in .env.local' },
+      { error: 'Tencent ASR is not configured. Set TENCENT_SECRET_ID and TENCENT_CLOUD_SECRET_KEY in .env.local' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
   // Use a random-ish user ID per session (no PII)
-  const userId = `u_${Math.random().toString(36).slice(2, 10)}`;
+  const voiceId = `u_${Math.random().toString(36).slice(2, 10)}`;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const expired = timestamp + 60; // 1 minute
 
   try {
-    const { sdkAppId, userSig, expire } = genUserSig(
-      config.sdkAppId,
-      config.secretKey,
-      userId,
+    const signature = genAsrSignature(
+      config.secretId,
+      config.cloudSecretKey,
+      timestamp,
+      expired,
     );
     return Response.json(
-      { sdkAppId, userId, userSig, expire },
+      {
+        sdkAppId: config.sdkAppId,
+        secretId: config.secretId,
+        timestamp,
+        expired,
+        signature,
+        voiceId,
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
   } catch {
     return Response.json(
-      { error: 'Failed to generate TRTC credentials.' },
+      { error: 'Failed to generate ASR credentials.' },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     );
   }
