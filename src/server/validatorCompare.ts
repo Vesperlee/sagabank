@@ -328,6 +328,80 @@ function buildDiscrepancyQuestion(
 }
 
 /* ------------------------------------------------------------------ */
+/* Abnormal transfer detection (deterministic, no LLM)                */
+/* ------------------------------------------------------------------ */
+
+export interface RecentTransfer {
+  amountCents: number;
+  timestamp: number; // epoch ms
+}
+
+export interface AbnormalTransferContext {
+  balanceCents: number;
+  recentTransfers: RecentTransfer[];
+  /** Lookback window in ms for frequency counting (default: 10 min). */
+  frequencyWindowMs?: number;
+  /** Max transfers allowed within the window before flagging (default: 3). */
+  frequencyThreshold?: number;
+  /** Proportion of balance that triggers a flag (default: 0.5 = 50%). */
+  proportionThreshold?: number;
+  /** Absolute minimum cents to even check proportion (default: 1000 = $10). */
+  proportionMinCents?: number;
+}
+
+export interface AbnormalTransferResult {
+  flagged: boolean;
+  reasons: string[];
+}
+
+/**
+ * Deterministic abnormal-transfer detection — does NOT use the LLM.
+ *
+ * Flags a transfer draft if:
+ * 1. The user has made too many transfers in a short time window
+ *    (default: >3 transfers within 10 minutes).
+ * 2. The transfer amount is a large proportion of the current balance
+ *    (default: >50% of balance, and the amount is at least $10).
+ */
+export function checkAbnormalTransfer(
+  draft: PlannerDraft,
+  ctx: AbnormalTransferContext,
+): AbnormalTransferResult {
+  const reasons: string[] = [];
+
+  if (draft.intentType === 'prepare_transfer' && draft.transfer) {
+    const amount = draft.transfer.amountCents;
+
+    // ── Frequency check ──
+    const windowMs = ctx.frequencyWindowMs ?? 10 * 60 * 1000;
+    const maxInWindow = ctx.frequencyThreshold ?? 3;
+    const now = Date.now();
+    const recentCount = ctx.recentTransfers.filter(t => now - t.timestamp < windowMs).length;
+    if (recentCount >= maxInWindow) {
+      reasons.push(
+        `Abnormal frequency: ${recentCount} transfer${recentCount === 1 ? '' : 's'} in the last ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}. ` +
+        `This exceeds the limit of ${maxInWindow} per ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}.`,
+      );
+    }
+
+    // ── Proportion check ──
+    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
+    const minCents = ctx.proportionMinCents ?? 1000;
+    if (ctx.balanceCents > 0 && amount >= minCents) {
+      const proportion = amount / ctx.balanceCents;
+      if (proportion >= proportionThreshold) {
+        reasons.push(
+          `Abnormal proportion: SGD ${(amount / 100).toFixed(2)} is ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
+          `(threshold: ${(proportionThreshold * 100).toFixed(0)}%).`,
+        );
+      }
+    }
+  }
+
+  return { flagged: reasons.length > 0, reasons };
+}
+
+/* ------------------------------------------------------------------ */
 /* Main comparison function                                            */
 /* ------------------------------------------------------------------ */
 

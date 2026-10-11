@@ -5,7 +5,7 @@ import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands'
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
 import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
 import { independentlyInterpret } from './validatorInterpret';
-import { compareAndVerdict } from './validatorCompare';
+import { compareAndVerdict, checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
 import type { PlannerDraft } from './validatorSchemas';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
@@ -15,12 +15,14 @@ type ChatInput = {
   frozen?: boolean;
   savingsGoal?: SavingsGoal;
   notifications?: BankNotification[];
+  recentTransfers?: RecentTransfer[];
 };
 type ValidatorResult = {
   verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy';
   freezeReason?: string;
   clarifyingQuestion?: string;
   field_checks?: { field: string; match: boolean; plannerValue: unknown; validatorValue: unknown }[];
+  abnormalReasons?: string[];
 };
 
 type ChatReply = {
@@ -178,6 +180,7 @@ function isChatInput(value: unknown): value is ChatInput {
   if (input.frozen !== undefined && typeof input.frozen !== 'boolean') return false;
   if (input.savingsGoal !== undefined && !isSavingsGoal(input.savingsGoal)) return false;
   if (input.notifications !== undefined && !isNotifications(input.notifications)) return false;
+  if (input.recentTransfers !== undefined && !isRecentTransfers(input.recentTransfers)) return false;
   if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 19) return false;
   let total = 0;
   for (const [index, message] of input.messages.entries()) {
@@ -200,6 +203,17 @@ function isNotifications(value: unknown): value is BankNotification[] {
     total += item.id.length + item.title.length + item.body.length;
   }
   return total <= 20_000;
+}
+
+function isRecentTransfers(value: unknown): value is RecentTransfer[] {
+  if (!Array.isArray(value) || value.length > 50) return false;
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return false;
+    const t = item as Record<string, unknown>;
+    if (!Number.isSafeInteger(t.amountCents) || (t.amountCents as number) < 0) return false;
+    if (!Number.isSafeInteger(t.timestamp) || (t.timestamp as number) < 0) return false;
+  }
+  return true;
 }
 
 async function readInput(request: Request): Promise<unknown> {
@@ -299,8 +313,17 @@ async function runValidator(
   action: AgentAction,
   apiKey: string,
   fetchProvider: typeof fetch,
+  balanceCents: number,
+  recentTransfers: RecentTransfer[],
 ): Promise<ValidatorResult> {
   const draft = actionToPlannerDraft(action);
+
+  // ── Deterministic abnormal-transfer check (no LLM) ──
+  // Runs in parallel with the LLM validator. Flags:
+  //   1. Too many transfers in a short window (frequency)
+  //   2. Transfer amount is a large proportion of balance (proportion)
+  const abnormal = checkAbnormalTransfer(draft, { balanceCents, recentTransfers });
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
 
@@ -322,6 +345,7 @@ async function runValidator(
       freezeReason: `validator_unavailable: The independent Validator could not run (${reason}). Transaction frozen — validation must succeed before any action proceeds.`,
       clarifyingQuestion: 'I was unable to independently verify your request right now. For your security, please confirm: what would you like me to do?',
       field_checks: [{ field: 'intentType', plannerValue: draft.intentType, validatorValue: null, match: false }],
+      ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
     };
   } finally {
     clearTimeout(timeout);
@@ -329,11 +353,24 @@ async function runValidator(
 
   const interp = interpretations[0] ?? { intentType: 'no_action' as const };
   const result = compareAndVerdict(transcript, draft, interp);
+
+  // If the LLM validator passed but the abnormal check flagged, freeze.
+  if (result.verdict === 'pass' && abnormal.flagged) {
+    return {
+      verdict: 'freeze_discrepancy',
+      freezeReason: `Abnormal transfer pattern detected: ${abnormal.reasons.join(' ')}`,
+      clarifyingQuestion: `I've flagged this transfer for security review. ${abnormal.reasons.join(' ')}\n\nCould you confirm this transfer is intentional? If so, please try again shortly or contact support.`,
+      field_checks: result.field_checks,
+      abnormalReasons: abnormal.reasons,
+    };
+  }
+
   return {
     verdict: result.verdict,
     freezeReason: result.freezeReason,
     clarifyingQuestion: result.clarifyingQuestion,
     field_checks: result.field_checks,
+    ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
   };
 }
 
@@ -341,11 +378,17 @@ async function runValidator(
 function freezeReply(validation: ValidatorResult): string {
   const freezeText = validation.clarifyingQuestion ?? validation.freezeReason ?? 'The validator flagged this transaction for review.';
   const mismatches = validation.field_checks?.filter(c => !c.match) ?? [];
-  if (mismatches.length === 0) {
-    return `🔒 Validator: ${freezeText}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`;
+  const abnormal = validation.abnormalReasons ?? [];
+  const parts = [`🔒 Validator: ${freezeText}`];
+  if (mismatches.length > 0) {
+    const lines = mismatches.map(c => `  • ${c.field}: prepared "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
+    parts.push(`Mismatched fields:\n${lines.join('\n')}`);
   }
-  const lines = mismatches.map(c => `  • ${c.field}: prepared "${formatVal(c.plannerValue)}" vs validator heard "${formatVal(c.validatorValue)}"`);
-  return `🔒 Validator: ${freezeText}\n\nMismatched fields:\n${lines.join('\n')}\n\nTo proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.`;
+  if (abnormal.length > 0) {
+    parts.push(`Abnormal activity checks:\n${abnormal.map(r => `  ⚠ ${r}`).join('\n')}`);
+  }
+  parts.push('To proceed, reply with the correct details (e.g. "the amount is 10 dollars") or ask me to start over.');
+  return parts.join('\n\n');
 }
 
 function formatVal(v: unknown): string {
@@ -588,7 +631,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
       // and the validation result is included for transparency.
       if (reply.action && (reply.action.type === 'prepare_transfer' || reply.action.type === 'prepare_card_change')) {
         const transcript = sanitizeResult.sanitized;
-        const validation = await runValidator(transcript, reply.action, key, fetchProvider);
+        const validation = await runValidator(transcript, reply.action, key, fetchProvider, input.balanceCents, input.recentTransfers ?? []);
         if (validation.verdict !== 'pass') {
           logSecurityEvent('output_validation', `validator_${validation.verdict}`, sanitizeResult.sanitized, sessionId);
           return json({ reply: freezeReply(validation), validation });

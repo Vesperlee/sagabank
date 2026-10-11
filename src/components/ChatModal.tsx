@@ -16,9 +16,11 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { isAgentAction, type AgentAction } from '../lib/agent';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
-import { useBank } from '../context/BankContext';
+import { useBank, type RecentTransfer } from '../context/BankContext';
 import type { BankNotification, SavingsGoal } from '../lib/demoData';
+import { useLiveSpeech } from '../lib/useLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
+import LiveSpeechButton from './LiveSpeechButton';
 
 export type ChatModalProps = {
   visible: boolean;
@@ -35,6 +37,7 @@ type ChatRequest = {
   frozen: boolean;
   savingsGoal: SavingsGoal;
   notifications: BankNotification[];
+  recentTransfers: RecentTransfer[];
 };
 
 type FailedRequest = {
@@ -73,7 +76,7 @@ export default function ChatModal({
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
-  const { savingsGoal, notifications } = useBank();
+  const { savingsGoal, notifications, recentTransfers } = useBank();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -82,8 +85,44 @@ export default function ChatModal({
   const sendingRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
   const activeUserId = useRef<number | null>(null);
-  const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending && !voiceBusy;
-  const canRetry = !isSending && !voiceBusy;
+  // Live speech: when a final transcript arrives, send it like a normal
+  // message. After the reply lands, speak it aloud via TTS.
+  const speakReplyRef = useRef(false);
+  const liveSpeech = useLiveSpeech({
+    onFinalTranscript: (text) => {
+      if (speakReplyRef.current) return; // already waiting for a reply
+      speakReplyRef.current = true;
+      sendLiveMessage(text);
+    },
+  });
+
+  async function sendLiveMessage(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 2000 || sendingRef.current || voiceBusy) {
+      speakReplyRef.current = false;
+      return;
+    }
+    const userId = nextId();
+    const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
+    setMessages(nextMessages);
+    void requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers });
+  }
+
+  // When the assistant reply lands and we're in live-speak mode, TTS it.
+  const lastReplyRef = useRef<number>(0);
+  useEffect(() => {
+    if (!speakReplyRef.current) return;
+    const last = messages[messages.length - 1];
+    if (last?.role === 'assistant' && last.id !== lastReplyRef.current) {
+      lastReplyRef.current = last.id;
+      speakReplyRef.current = false;
+      void liveSpeech.speak(last.text);
+    }
+  }, [messages, liveSpeech]);
+
+  const liveVoiceBusy = liveSpeech.state !== 'idle';
+  const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending && !voiceBusy && !liveVoiceBusy;
+  const canRetry = !isSending && !voiceBusy && !liveVoiceBusy;
 
   useEffect(() => () => {
     const request = requestRef.current;
@@ -97,7 +136,9 @@ export default function ChatModal({
 
   // Dismissing chat revokes a request that has not returned yet, including any action.
   useEffect(() => {
-    if (visible || !requestRef.current) return;
+    if (visible) return;
+    liveSpeech.stop();
+    if (!requestRef.current) return;
     const request = requestRef.current;
     requestRef.current = null;
     request.abort();
@@ -106,7 +147,7 @@ export default function ChatModal({
     const id = activeUserId.current;
     activeUserId.current = null;
     setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
-  }, [visible, setMessages]);
+  }, [visible, setMessages, liveSpeech]);
 
   async function requestReply(userId: number, text: string, request: ChatRequest) {
     if (sendingRef.current) return;
@@ -188,7 +229,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers });
   }
 
   function retryLastMessage() {
@@ -199,17 +240,20 @@ export default function ChatModal({
       frozen,
       savingsGoal,
       notifications,
+      recentTransfers,
     });
   }
 
   function startNewChat() {
-    if (sendingRef.current || voiceBusy) return;
+    if (sendingRef.current || voiceBusy || liveVoiceBusy) return;
+    liveSpeech.stop();
     setMessages([welcome]);
     setDraft('');
     setFailedRequest(null);
   }
 
   function closeChat() {
+    liveSpeech.stop();
     const request = requestRef.current;
     if (request) {
       requestRef.current = null;
@@ -394,11 +438,38 @@ export default function ChatModal({
                   </Pressable>
                 </View>
                 <VoiceInputButton
-                  active={visible}
-                  disabled={isSending}
+                  active={visible && liveSpeech.state === 'idle'}
+                  disabled={isSending || liveVoiceBusy}
                   onBusyChange={setVoiceBusy}
                   onTranscript={text => setDraft(current => current.trim() ? `${current.trimEnd()} ${text}` : text)}
                 />
+                <LiveSpeechButton
+                  supported={liveSpeech.supported}
+                  state={liveSpeech.state}
+                  interimTranscript={liveSpeech.interimTranscript}
+                  error={liveSpeech.error}
+                  active={visible}
+                  disabled={isSending || voiceBusy}
+                  onPress={() => {
+                    if (liveSpeech.state !== 'idle') {
+                      liveSpeech.stop();
+                    } else {
+                      liveSpeech.start();
+                    }
+                  }}
+                />
+                {liveSpeech.state !== 'idle' && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="End live voice conversation"
+                    disabled={liveSpeech.state === 'processing'}
+                    onPress={() => liveSpeech.stop()}
+                    style={({ pressed }) => [styles.endLiveButton, pressed && styles.pressed]}
+                  >
+                    <Ionicons name="close-circle-outline" size={14} color="#2563eb" />
+                    <Text style={styles.endLiveText}>End live conversation</Text>
+                  </Pressable>
+                )}
                 {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
@@ -476,5 +547,7 @@ const styles = StyleSheet.create({
   sendDisabled: { backgroundColor: '#eceff1' },
   demoNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 12, gap: 5 },
   demoNoteText: { flexShrink: 1, textAlign: 'center', fontSize: 9, lineHeight: 14, color: '#92999e' },
+  endLiveButton: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, alignSelf: 'flex-start', minHeight: 36 },
+  endLiveText: { fontSize: 11, fontWeight: '600', color: '#2563eb' },
   pressed: { opacity: 0.65 },
 });

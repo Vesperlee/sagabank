@@ -5,6 +5,7 @@ import { createApprovalController, validateTransferPayload, type ActionResult, t
 import { DEFAULT_SAVINGS_GOAL, INITIAL_NOTIFICATIONS, isSavingsGoalUpdate, type BankNotification, type SavingsGoal, type SavingsGoalUpdate } from '../lib/demoData';
 
 export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline'; color: string; background: string };
+export type RecentTransfer = { amountCents: number; timestamp: number };
 const initialTransactions: Transaction[] = [
   { id: '1', name: 'Salary credit', category: 'Income', date: 'Today, 9:41 AM', cents: 650000, icon: 'arrow-down-outline', color: '#28886a', background: '#eaf5ef' },
   { id: '2', name: 'The Daily Coffee', category: 'Food & drinks', date: 'Today, 8:30 AM', cents: -650, icon: 'cafe-outline', color: '#a8744c', background: '#faf0e5' },
@@ -20,6 +21,7 @@ type BankState = {
   pendingAction: PendingAction | null; lastActionResult: ActionResult | null;
   proposeAction: (action: CriticalAction) => PendingAction | null;
   approveAction: (id: string) => ActionResult; rejectAction: (id: string) => ActionResult;
+  recentTransfers: RecentTransfer[];
 };
 const BankContext = createContext<BankState | null>(null);
 
@@ -40,6 +42,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const markNotificationsRead = () => setNotifications(previous => previous.map(notification => ({ ...notification, read: true })));
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
+  const transferLogRef = useRef<RecentTransfer[]>([]);
   /**
    * ── LEAST PRIVILEGE: EXECUTION-ONLY ──
    * This function mutates the demo balance and transaction list.
@@ -53,6 +56,8 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     balanceRef.current -= validated.amountCents;
     setBalance(balanceRef.current);
     const id = ++sequence.current;
+    const now = Date.now();
+    transferLogRef.current = [...transferLogRef.current, { amountCents: validated.amountCents, timestamp: now }];
     setTransactions(previous => [{ id: `transfer-${id}`, name: validated.recipient, category: validated.note || 'Bank transfer', date: 'Just now', cents: -validated.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
     return true;
   };
@@ -90,7 +95,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     }, Math.max(0, pendingAction.expiresAt - Date.now()));
     return () => clearTimeout(timeout);
   }, [pendingAction]);
-  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction }}>{children}</BankContext.Provider>;
+  return <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, setFrozen, transfer, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, approveAction, rejectAction, recentTransfers: transferLogRef.current }}>{children}</BankContext.Provider>;
 }
 
 export function useBank() {
