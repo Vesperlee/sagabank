@@ -343,10 +343,6 @@ export interface AbnormalTransferContext {
   frequencyWindowMs?: number;
   /** Max transfers allowed within the window before flagging (default: 3). */
   frequencyThreshold?: number;
-  /** Proportion of balance that triggers a flag (default: 0.5 = 50%). */
-  proportionThreshold?: number;
-  /** Absolute minimum cents to even check proportion (default: 1000 = $10). */
-  proportionMinCents?: number;
 }
 
 export interface AbnormalTransferResult {
@@ -357,11 +353,13 @@ export interface AbnormalTransferResult {
 /**
  * Deterministic abnormal-transfer detection — does NOT use the LLM.
  *
- * Flags a transfer draft if:
- * 1. The user has made too many transfers in a short time window
- *    (default: >3 transfers within 10 minutes).
- * 2. The transfer amount is a large proportion of the current balance
- *    (default: >50% of balance, and the amount is at least $10).
+ * Flags a transfer draft if the user has made too many transfers in a
+ * short time window (default: ≥3 transfers within 10 minutes).
+ *
+ * Note: proportion-of-balance checking is intentionally NOT performed
+ * here. Transfers that exceed the available balance are already
+ * rejected by `validateTransfer` in the business-logic layer, and
+ * large-but-affordable transfers are legitimate banking actions.
  */
 export function checkAbnormalTransfer(
   draft: PlannerDraft,
@@ -370,8 +368,6 @@ export function checkAbnormalTransfer(
   const reasons: string[] = [];
 
   if (draft.intentType === 'prepare_transfer' && draft.transfer) {
-    const amount = draft.transfer.amountCents;
-
     // ── Frequency check ──
     const windowMs = ctx.frequencyWindowMs ?? 10 * 60 * 1000;
     const maxInWindow = ctx.frequencyThreshold ?? 3;
@@ -382,19 +378,6 @@ export function checkAbnormalTransfer(
         `Abnormal frequency: ${recentCount} transfer${recentCount === 1 ? '' : 's'} in the last ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}. ` +
         `This exceeds the limit of ${maxInWindow} per ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}.`,
       );
-    }
-
-    // ── Proportion check ──
-    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
-    const minCents = ctx.proportionMinCents ?? 1000;
-    if (ctx.balanceCents > 0 && amount >= minCents) {
-      const proportion = amount / ctx.balanceCents;
-      if (proportion >= proportionThreshold) {
-        reasons.push(
-          `Abnormal proportion: SGD ${(amount / 100).toFixed(2)} is ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
-          `(threshold: ${(proportionThreshold * 100).toFixed(0)}%).`,
-        );
-      }
     }
   }
 
