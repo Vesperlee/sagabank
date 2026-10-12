@@ -1,0 +1,191 @@
+/// <reference types="node" />
+/**
+ * Storage for the authentication server: user credentials, sessions, and
+ * rate-limiting state.
+ *
+ *  UserStore      registered users (userId, passwordHash, displayName,
+ *                 biometricPublicKey if enrolled for fingerprint login).
+ *  SessionStore   short-lived session tokens with expiry, bound to userId.
+ *  RateLimitStore per-identifier attempt tracking with exponential backoff.
+ *
+ * All stores default to in-memory implementations (suitable for a single
+ * server process).  A production deployment would swap these for a database.
+ */
+import { createHash, randomBytes, timingSafeEqual, type BinaryLike } from 'node:crypto';
+
+// ── Types ────────────────────────────────────────────────────────────────
+
+export type UserRecord = {
+  userId: string;
+  /** SHA-256(salt + password), base64. */
+  passwordHash: string;
+  /** Per-user random salt. */
+  salt: string;
+  displayName: string;
+  /** X.509 SPKI base64, enrolled during a biometric login for future passkey use. */
+  biometricPublicKey: string | null;
+  /** Algorithm tag for the stored public key. */
+  biometricAlgorithm: string | null;
+  createdAt: number;
+};
+
+export type SessionRecord = {
+  token: string;
+  userId: string;
+  issuedAt: number;
+  expiresAt: number;
+};
+
+export type RateLimitRecord = {
+  identifier: string;
+  failedAttempts: number;
+  lockedUntil: number;
+  lastAttempt: number;
+};
+
+// ── Password hashing ─────────────────────────────────────────────────────
+
+/** Hash a password with a salt using SHA-256 (demo; production should use Argon2/bcrypt). */
+export function hashPassword(password: string, salt: string): string {
+  return createHash('sha256').update(`${salt}:${password}` as BinaryLike, 'utf8').digest('base64');
+}
+
+/** Generate a random salt (base64, 16 bytes). */
+export function generateSalt(): string {
+  return randomBytes(16).toString('base64');
+}
+
+/** Generate a random session token (base64url, 32 bytes). */
+export function generateSessionToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** Constant-time string comparison to prevent timing attacks. */
+export function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab as Uint8Array, bb as Uint8Array);
+}
+
+// ── User store ───────────────────────────────────────────────────────────
+
+export interface UserStore {
+  get(userId: string): Promise<UserRecord | null>;
+  put(record: UserRecord): Promise<void>;
+}
+
+export class MemoryUserStore implements UserStore {
+  protected records = new Map<string, UserRecord>();
+
+  async get(userId: string) {
+    const r = this.records.get(userId);
+    return r ? { ...r } : null;
+  }
+
+  async put(record: UserRecord) {
+    this.records.set(record.userId, { ...record });
+  }
+}
+
+// ── Session store ────────────────────────────────────────────────────────
+
+export interface SessionStore {
+  put(record: SessionRecord): void;
+  get(token: string): SessionRecord | null;
+  delete(token: string): void;
+  /** Delete all sessions for a user (logout everywhere). */
+  deleteAllForUser(userId: string): void;
+}
+
+export class MemorySessionStore implements SessionStore {
+  private sessions = new Map<string, SessionRecord>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  private sweep() {
+    const t = this.now();
+    for (const [token, s] of this.sessions) {
+      if (s.expiresAt + 5 * 60_000 < t) this.sessions.delete(token);
+    }
+  }
+
+  put(record: SessionRecord) {
+    this.sweep();
+    this.sessions.set(record.token, { ...record });
+  }
+
+  get(token: string) {
+    this.sweep();
+    const s = this.sessions.get(token);
+    return s ? { ...s } : null;
+  }
+
+  delete(token: string) {
+    this.sessions.delete(token);
+  }
+
+  deleteAllForUser(userId: string) {
+    for (const [token, s] of this.sessions) {
+      if (s.userId === userId) this.sessions.delete(token);
+    }
+  }
+}
+
+// ── Rate limit store ─────────────────────────────────────────────────────
+
+export type RateLimitConfig = {
+  maxAttempts: number;
+  /** Base lock duration in ms (doubled per failed attempt beyond maxAttempts). */
+  baseLockMs: number;
+  /** Maximum lock duration (ms). */
+  maxLockMs: number;
+};
+
+export const DEFAULT_RATE_LIMIT: RateLimitConfig = {
+  maxAttempts: 5,
+  baseLockMs: 30_000,
+  maxLockMs: 15 * 60_000,
+};
+
+export interface RateLimitStore {
+  /** Check if the identifier is currently locked. Returns remaining lock ms, 0 if not locked. */
+  checkLock(identifier: string): number;
+  /** Record a failed attempt; returns the new lock duration in ms (0 if no lock yet). */
+  recordFailure(identifier: string, config: RateLimitConfig): number;
+  /** Reset the counter after a successful login. */
+  reset(identifier: string): void;
+}
+
+export class MemoryRateLimitStore implements RateLimitStore {
+  private records = new Map<string, RateLimitRecord>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  checkLock(identifier: string): number {
+    const r = this.records.get(identifier);
+    if (!r) return 0;
+    const remaining = r.lockedUntil - this.now();
+    return remaining > 0 ? remaining : 0;
+  }
+
+  recordFailure(identifier: string, config: RateLimitConfig): number {
+    const now = this.now();
+    let r = this.records.get(identifier);
+    if (!r) {
+      r = { identifier, failedAttempts: 0, lockedUntil: 0, lastAttempt: now };
+      this.records.set(identifier, r);
+    }
+    r.failedAttempts++;
+    r.lastAttempt = now;
+    if (r.failedAttempts > config.maxAttempts) {
+      const backoffExp = r.failedAttempts - config.maxAttempts;
+      const lockMs = Math.min(config.baseLockMs * Math.pow(2, backoffExp - 1), config.maxLockMs);
+      r.lockedUntil = now + lockMs;
+      return lockMs;
+    }
+    return 0;
+  }
+
+  reset(identifier: string) {
+    this.records.delete(identifier);
+  }
+}

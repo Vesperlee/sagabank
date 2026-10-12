@@ -6,6 +6,7 @@ import { router, usePathname } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBank, useLedger, type Transaction } from '../context/BankContext';
 import type { BiometricAuthResult } from '../context/BiometricContext';
+import { useAuth } from '../context/AuthContext';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import { formatMoney } from '../lib/banking';
 import TransferModal from './TransferModal';
@@ -34,6 +35,7 @@ export default function BankApp() {
   const path = usePathname();
   const page = path === '/cards' ? 'cards' : path === '/activity' ? 'activity' : 'home';
   const bank = useBank();
+  const auth = useAuth();
   const [transferOpen, setTransferOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
@@ -82,7 +84,7 @@ export default function BankApp() {
   const showHelp = () => openInfo('Help & support', 'Ask digi about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
   const showSettings = () => setInfo({
     title: 'Settings',
-    body: `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.`,
+    body: `Account holder: ${auth.displayName ?? 'John Doe'}\nUser ID: ${auth.userId ?? '—'}\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.\n\nLog out ends your session and requires re-authentication.`,
     icon: 'settings-outline',
     action: { label: 'Reset demo to starting balance', onPress: () => { setInfo(null); setResetVerifying(true); } },
   });
@@ -232,7 +234,7 @@ export default function BankApp() {
     <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
     {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
     {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}
-    <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView>{info?.action && <Button onPress={info.action.onPress} label={info.action.label} style={[s.resetButton, { marginTop: 22 }]}><Icon name="refresh-outline" color={C.red} size={18} /><Text style={s.resetText}>{info.action.label}</Text></Button>}<Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: info?.action ? 12 : 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
+    <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView>{info?.action && <Button onPress={info.action.onPress} label={info.action.label} style={[s.resetButton, { marginTop: 22 }]}><Icon name="refresh-outline" color={C.red} size={18} /><Text style={s.resetText}>{info.action.label}</Text></Button>}{info?.title === 'Settings' && <Button onPress={() => { setInfo(null); void auth.logout(); }} label="Log out" style={[s.secondaryButton, { marginTop: 12 }]}><Icon name="log-out-outline" color={C.red} size={18} /><Text style={s.redLink}>Log out</Text></Button>}<Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: info?.action ? 12 : 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
     <BiometricChallengeModal visible={resetVerifying} actionLabel="reset the demo to its starting balance" draft={{ type: 'reset_demo' }} onResult={(r) => { void onResetVerified(r); }} onClose={() => setResetVerifying(false)} />
   </SafeAreaView>;
 }

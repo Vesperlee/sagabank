@@ -6,6 +6,7 @@ import { DEMO_USER_ID, type GatewayDraft, type GatewayReceipt } from '../lib/bio
 import {
   describeGatewayFailure, enrollDevice, executeSigned, getBiometricConfig, isReceipt, requestChallenge,
 } from '../lib/biometric/gatewayClient';
+import { useAuth } from './AuthContext';
 
 /**
  * Biometric transaction signing.
@@ -52,6 +53,7 @@ function newDeviceId(): string {
 const fail = (reason: string, mock = false): BiometricAuthResult => ({ success: false, reason, receipt: null, mock });
 
 export function BiometricProvider({ children }: { children: React.ReactNode }) {
+  const { userId: authUserId } = useAuth();
   const deviceIdRef = useRef<string>(newDeviceId());
   const signerRef = useRef<BiometricSigner | null>(null);
   const enrolledRef = useRef(false);
@@ -93,7 +95,10 @@ export function BiometricProvider({ children }: { children: React.ReactNode }) {
         return fail('Biometric signing is not available on this device, so this action cannot be approved. Nothing was changed.');
       }
       isMock = signer.kind === 'mock';
-      const userId = DEMO_USER_ID;
+      // Bind transaction challenges to the authenticated user's identity, so
+      // every critical action is verified under the SAME userId that passed
+      // login.  Falls back to DEMO_USER_ID if AuthContext is unavailable.
+      const userId = authUserId ?? DEMO_USER_ID;
       const deviceId = deviceIdRef.current;
 
       // MOCK only: the software key has no biometric lock, so keep the existing
@@ -134,7 +139,7 @@ export function BiometricProvider({ children }: { children: React.ReactNode }) {
     } finally {
       busyRef.current = false;
     }
-  }, [resolveSigner]);
+  }, [resolveSigner, authUserId]);
 
   return <BiometricContext.Provider value={{ authenticate, mode }}>{children}</BiometricContext.Provider>;
 }
