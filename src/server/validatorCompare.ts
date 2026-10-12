@@ -467,32 +467,6 @@ export function checkAbnormalTransfer(
     }
   }
 
-    // ── Frequency check (freeze) ──
-    const windowMs = ctx.frequencyWindowMs ?? 10 * 60 * 1000;
-    const maxInWindow = ctx.frequencyThreshold ?? 3;
-    const now = Date.now();
-    const recentCount = ctx.recentTransfers.filter(t => now - t.timestamp < windowMs).length;
-    if (recentCount >= maxInWindow) {
-      reasons.push(
-        `Abnormal frequency: ${recentCount} transfer${recentCount === 1 ? '' : 's'} in the last ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}. ` +
-        `This exceeds the limit of ${maxInWindow} per ${windowMs / 60000} minute${windowMs / 60000 === 1 ? '' : 's'}.`,
-      );
-    }
-
-    // ── Proportion check (deny) ──
-    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
-    if (ctx.balanceCents > 0) {
-      const proportion = amount / ctx.balanceCents;
-      if (proportion > proportionThreshold) {
-        deny = true;
-        denyReason =
-          `This transfer of SGD ${(amount / 100).toFixed(2)} represents ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
-          `(threshold: ${(proportionThreshold * 100).toFixed(0)}%). For your security, transfers exceeding ${(proportionThreshold * 100).toFixed(0)}% of your balance require additional verification. ` +
-          `Please call our customer service team at 1800-555-0182 to complete this transfer with a representative.`;
-      }
-    }
-  }
-
   return { flagged: reasons.length > 0, reasons, deny, denyReason };
 }
 
