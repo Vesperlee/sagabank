@@ -9,7 +9,7 @@
  *   response             plain text answer (e.g. FD rates)     → no validator
  *   read_only_action     open_page (navigation only)           → no validator
  *   non_critical_action  update_savings_goal (metadata only)   → no validator
- *   critical_action      prepare_transfer / prepare_card_change → VALIDATOR
+ *   critical_action      prepare_transfer / prepare_recurring_transfer / prepare_card_change → VALIDATOR
  *
  * Only `critical_action` is validated.  /api/validate enforces the same
  * rule server-side and rejects any other draft before calling the LLM.
@@ -17,7 +17,7 @@
 
 import { isAgentAction, type AgentAction, type CriticalAction } from './agent';
 
-export const CRITICAL_ACTION_TYPES = ['prepare_transfer', 'prepare_card_change'] as const;
+export const CRITICAL_ACTION_TYPES = ['prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change'] as const;
 
 export type ReplyRoute =
   | 'out_of_scope'

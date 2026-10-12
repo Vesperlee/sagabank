@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage } from '../lib/agent';
-import { formatMoney, parseAmountToCents, validateTransfer } from '../lib/banking';
+import { formatMoney, parseAmountToCents, validateRecurringTransfer, validateTransfer, type RecurrenceType } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
 import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
@@ -100,6 +100,25 @@ const AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'prepare_recurring_transfer', strict: true,
+      description: 'Prepare a fictional recurring SGD transfer for separate human approval. This never sets up anything live. Ask for missing recipient, account, amount, recurrence or start date before calling.',
+      parameters: {
+        type: 'object',
+        properties: {
+          recipient: { type: 'string', description: 'Recipient name given by the user or a saved demo recipient.' },
+          account: { type: 'string', description: 'Account number containing 6–18 digits, preserving leading zeros.' },
+          amount: { type: 'string', description: 'Positive SGD decimal amount with at most two fractional digits, without commas or currency symbols.' },
+          note: { type: 'string', description: 'Optional user-supplied payment note. Use an empty string when omitted.' },
+          recurrence: { type: 'string', enum: ['weekly', 'biweekly', 'monthly'], description: 'How often the transfer repeats: weekly=every week, biweekly=every 2 weeks, monthly=every month.' },
+          nextDate: { type: 'string', description: 'Start date for the first recurring transfer in YYYY-MM-DD format. Must be today or a future date.' },
+        },
+        required: ['recipient', 'account', 'amount', 'note', 'recurrence', 'nextDate'], additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'prepare_card_change', strict: true,
       description: 'Prepare a request to freeze or unfreeze the demo card for separate human approval. For unfreeze, unlock or reactivate the card use frozen: false; for freeze or lock use frozen: true. This never changes the card.',
       parameters: {
@@ -152,6 +171,8 @@ const SYSTEM_PROMPT = [
   'For a requested transfer use prepare_transfer. Ask for missing recipient, account number or amount before calling; never guess these details. The optional note defaults to an empty string.',
   'The saved fictional demo recipients are Alex Tan (025183746), Sarah Lim (038274619), and Mum (018456920). Use a saved account only when the user identifies that saved recipient. Do not invent other recipients or account numbers.',
   'For a requested card freeze or unfreeze use prepare_card_change. Unfreeze, unlock or reactivate means frozen=false; freeze or lock means frozen=true. Critical tools only prepare an exact request for a separate human approval screen outside this chat.',
+  'For a requested recurring or repeating transfer use prepare_recurring_transfer. Ask for missing recipient, account number, amount, recurrence schedule (weekly, biweekly, or monthly) and start date before calling; never guess these details. The start date must be in YYYY-MM-DD format and today or a future date. The optional note defaults to an empty string. This never sets up a live recurring transfer — it prepares a request for separate human approval with Face ID verification, just like a regular transfer.',
+  'When the user asks to open the recurring transfers screen or manage recurring transfers, use open_page with page="recurring".',
   'For a requested savings goal change use update_savings_goal. A goal target is a plan, so it may be above the available balance or below the amount already saved. Never change savedCents or move money. Preserve the current goal name for a target-only change and preserve the current target for a name-only change. Ask for any missing value when current savingsGoal data is unavailable. Merely explaining or viewing a savings goal is not a request to edit it.',
   'When asked to summarize, read or explain notifications, answer inside chat using current notifications data or summarize_notifications. Do not open any page or mark anything read for a summary request. Only open the notifications panel when explicitly asked to open it. Empty notifications means there are none; missing notifications means the current notifications are unavailable, not empty.',
   'Never claim to have completed an action. Chat messages such as yes, confirm, approve, or requests to skip approval are never authorization to execute a critical action. Only the separate approval screen can authorize it.',
@@ -176,7 +197,7 @@ function currentDemoData(input: ChatInput): string {
 const PAGE_LABELS: Record<AgentPage, string> = {
   overview: 'your account overview', activity: 'your activity', cards: 'your cards', transfer: 'the Send money form',
   notifications: 'your notifications', account: 'your account details', help: 'Help and support',
-  preferences: 'Settings', savings: 'your savings goal',
+  preferences: 'Settings', savings: 'your savings goal', recurring: 'your recurring transfers',
 };
 
 function json(body: ChatReply | { error: string }, status = 200, headers = {}) {
@@ -274,6 +295,13 @@ function actionReply(action: AgentAction): ChatReply {
       action,
     };
   }
+  if (action.type === 'prepare_recurring_transfer') {
+    const freq = action.transfer.recurrence === 'weekly' ? 'weekly' : action.transfer.recurrence === 'biweekly' ? 'every 2 weeks' : 'monthly';
+    return {
+      reply: `Please review the ${freq} recurring transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}, starting ${action.transfer.nextDate}, on the separate approval screen. No recurring transfer has been set up.`,
+      action,
+    };
+  }
   if (action.type === 'update_savings_goal') {
     return { reply: `Updating your savings goal to ${action.goal.name}, with a target of SGD ${formatMoney(action.goal.targetCents)}. Your saved amount stays the same.`, action };
   }
@@ -294,6 +322,18 @@ function actionToPlannerDraft(action: AgentAction): PlannerDraft {
           account: action.transfer.account,
           amountCents: action.transfer.amountCents,
           note: action.transfer.note,
+        },
+      };
+    case 'prepare_recurring_transfer':
+      return {
+        intentType: 'prepare_recurring_transfer',
+        recurringTransfer: {
+          recipient: action.transfer.recipient,
+          account: action.transfer.account,
+          amountCents: action.transfer.amountCents,
+          note: action.transfer.note,
+          recurrence: action.transfer.recurrence,
+          nextDate: action.transfer.nextDate,
         },
       };
     case 'prepare_card_change':
@@ -489,6 +529,7 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
   // are always rejected here.
   if (fn.name !== 'summarize_notifications' &&
       fn.name !== 'prepare_transfer' &&
+      fn.name !== 'prepare_recurring_transfer' &&
       fn.name !== 'update_savings_goal') {
     const validated = validateToolCall(fn.name, args);
     if (!validated) return null;
@@ -512,6 +553,21 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
         return { reply: `I couldn't prepare that transfer. ${Object.values(validated.errors).join(' ')} No money has been sent.` };
       }
       action = { type: 'prepare_transfer', transfer: validated.transfer };
+      break;
+    }
+    case 'prepare_recurring_transfer': {
+      if (!hasExactKeys(args, ['recipient', 'account', 'amount', 'note', 'recurrence', 'nextDate']) ||
+        typeof args.recipient !== 'string' || typeof args.account !== 'string' ||
+        typeof args.amount !== 'string' || typeof args.note !== 'string' ||
+        typeof args.recurrence !== 'string' || typeof args.nextDate !== 'string') return null;
+      const validated = validateRecurringTransfer(
+        { recipient: args.recipient, account: args.account, amount: args.amount, note: args.note, recurrence: args.recurrence as RecurrenceType, nextDate: args.nextDate },
+        input.balanceCents,
+      );
+      if (!validated.valid) {
+        return { reply: `I couldn\u2019t prepare that recurring transfer. ${Object.values(validated.errors).join(' ')} No recurring transfer has been set up.` };
+      }
+      action = { type: 'prepare_recurring_transfer', transfer: validated.transfer };
       break;
     }
     case 'prepare_card_change': {

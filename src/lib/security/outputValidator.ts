@@ -36,6 +36,16 @@ export const transferArgsSchema = z.object({
   note: z.string().max(MAX_NOTE_LENGTH),
 }).strict();
 
+/** Recurring transfer payload — strict, no extra fields. */
+export const recurringTransferArgsSchema = z.object({
+  recipient: z.string().min(1).max(MAX_RECIPIENT_LENGTH),
+  account: z.string().regex(/^\d{6,18}$/, 'Account must be 6\u201318 digits'),
+  amount: z.string().regex(/^\d+(?:\.\d{1,2})?$/, 'Amount must be a decimal string'),
+  note: z.string().max(MAX_NOTE_LENGTH),
+  recurrence: z.enum(['weekly', 'biweekly', 'monthly']),
+  nextDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+}).strict();
+
 /** Card change args — strict. */
 export const cardChangeArgsSchema = z.object({
   frozen: z.boolean(),
@@ -61,6 +71,7 @@ export const summarizeArgsSchema = z.object({
 export const VALID_TOOL_NAMES = [
   'open_page',
   'prepare_transfer',
+  'prepare_recurring_transfer',
   'prepare_card_change',
   'update_savings_goal',
   'summarize_notifications',
@@ -79,9 +90,15 @@ export type ValidatedTransfer = {
   note: string;
 };
 
+export type ValidatedRecurringTransfer = ValidatedTransfer & {
+  recurrence: string;
+  nextDate: string;
+};
+
 export type ValidatedOutput =
   | { tool: 'open_page'; page: string }
   | { tool: 'prepare_transfer'; transfer: ValidatedTransfer }
+  | { tool: 'prepare_recurring_transfer'; transfer: ValidatedRecurringTransfer }
   | { tool: 'prepare_card_change'; frozen: boolean }
   | { tool: 'update_savings_goal'; name: string; targetCents: number }
   | { tool: 'summarize_notifications'; unreadOnly: boolean }
@@ -131,6 +148,25 @@ export function validateToolCall(toolName: string, args: unknown): ValidatedOutp
           account: result.data.account,
           amountCents,
           note: result.data.note.trim(),
+        },
+      };
+    }
+    case 'prepare_recurring_transfer': {
+      const result = recurringTransferArgsSchema.safeParse(args);
+      if (!result.success) return null;
+      const amountCents = parseAmountToCents(result.data.amount);
+      if (amountCents === null || amountCents <= 0 || amountCents > MAX_TRANSFER_AMOUNT_CENTS) {
+        return null;
+      }
+      return {
+        tool: 'prepare_recurring_transfer',
+        transfer: {
+          recipient: result.data.recipient.trim(),
+          account: result.data.account,
+          amountCents,
+          note: result.data.note.trim(),
+          recurrence: result.data.recurrence,
+          nextDate: result.data.nextDate,
         },
       };
     }

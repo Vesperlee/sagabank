@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, Vi
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useBank, useLedger } from '../context/BankContext';
-import { formatMoney } from '../lib/banking';
+import { formatMoney, RECURRENCE_LABELS } from '../lib/banking';
 import type { ActionResult } from '../lib/approval';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import type { BiometricAuthResult } from '../context/BiometricContext';
@@ -41,6 +41,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
         : result ? 'Action not completed' : 'Awaiting your approval';
   const secondsLeft = request ? Math.max(0, Math.ceil((request.expiresAt - now) / 1000)) : 0;
   const transfer = request?.action.type === 'prepare_transfer' ? request.action.transfer : null;
+  const recurringTransfer = request?.action.type === 'prepare_recurring_transfer' ? request.action.transfer : null;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
@@ -81,6 +82,22 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                     <View style={styles.divider} />
                     <Detail label="Fee" value="SGD 0.00" />
                     <Detail label="Total" value={`SGD ${formatMoney(transfer.amountCents)}`} strong />
+                  </View>
+                </> : recurringTransfer ? <>
+                  <Text style={styles.amountLabel}>DEMO RECURRING TRANSFER</Text>
+                  <Text style={styles.amount}>SGD {formatMoney(recurringTransfer.amountCents)}</Text>
+                  <View style={styles.details}>
+                    <Detail label="To" value={recurringTransfer.recipient} strong />
+                    <Detail label="Recipient account" value={recurringTransfer.account} />
+                    <Detail label="Frequency" value={RECURRENCE_LABELS[recurringTransfer.recurrence]} strong />
+                    <Detail label="Start date" value={recurringTransfer.nextDate} />
+                    <View style={styles.divider} />
+                    <Detail label="From" value="DPS Multiplier" />
+                    <Detail label="Source account" value="•••• 6821" />
+                    <Detail label="Note" value={recurringTransfer.note || 'No note'} />
+                    <View style={styles.divider} />
+                    <Detail label="Fee" value="SGD 0.00" />
+                    <Detail label="First payment" value={`SGD ${formatMoney(recurringTransfer.amountCents)}`} strong />
                   </View>
                 </> : request?.action.type === 'prepare_card_change' ? <>
                   <Text style={styles.amountLabel}>DEMO CARD CHANGE</Text>
@@ -123,7 +140,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
       {/* ── Biometric challenge modal ── */}
       <BiometricChallengeModal
         visible={bioVisible}
-        actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : 'approve card change'}
+        actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : recurringTransfer ? `approve ${RECURRENCE_LABELS[recurringTransfer.recurrence].toLowerCase()} recurring transfer of SGD ${formatMoney(recurringTransfer.amountCents)} to ${recurringTransfer.recipient}` : 'approve card change'}
         draft={request?.action ?? null}
         onResult={(bioResult: BiometricAuthResult) => {
           setBioVisible(false);

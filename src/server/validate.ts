@@ -31,6 +31,7 @@ const VALIDATOR_TIMEOUT_MS = 15_000;
 
 const VALID_INTENT_TYPES = new Set([
   'prepare_transfer',
+  'prepare_recurring_transfer',
   'prepare_card_change',
   'update_savings_goal',
   'open_page',
@@ -73,6 +74,20 @@ function normalisePlannerDraft(raw: Record<string, unknown>): PlannerDraft {
           account: String(t.account ?? ''),
           amountCents: Number(t.amountCents ?? 0),
           note: String(t.note ?? ''),
+        },
+      };
+    }
+    case 'prepare_recurring_transfer': {
+      const t = (raw.transfer ?? {}) as Record<string, unknown>;
+      return {
+        intentType: 'prepare_recurring_transfer',
+        recurringTransfer: {
+          recipient: String(t.recipient ?? ''),
+          account: String(t.account ?? ''),
+          amountCents: Number(t.amountCents ?? 0),
+          note: String(t.note ?? ''),
+          recurrence: String(t.recurrence ?? 'monthly'),
+          nextDate: String(t.nextDate ?? ''),
         },
       };
     }

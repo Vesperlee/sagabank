@@ -72,6 +72,7 @@ export type SignerKind = 'keystore' | 'mock' | 'simulated';
  */
 export type GatewayDraft =
   | { type: 'prepare_transfer'; transfer: { recipient: string; account: string; amountCents: number; note: string } }
+  | { type: 'prepare_recurring_transfer'; transfer: { recipient: string; account: string; amountCents: number; note: string; recurrence: string; nextDate: string } }
   | { type: 'prepare_card_change'; frozen: boolean }
   | { type: 'reset_demo' };
 
@@ -121,8 +122,27 @@ export function isGatewayDraft(value: unknown): value is GatewayDraft {
   const v = value as Record<string, unknown>;
   if (v.type === 'reset_demo') return hasExactKeys(v, ['type']);
   if (v.type === 'prepare_card_change') return hasExactKeys(v, ['type', 'frozen']) && typeof v.frozen === 'boolean';
-  if (v.type !== 'prepare_transfer' || !hasExactKeys(v, ['type', 'transfer'])) return false;
+  // Regular transfer
+  if (v.type === 'prepare_transfer') {
+    if (!hasExactKeys(v, ['type', 'transfer'])) return false;
+    return isValidTransferFields(v.transfer);
+  }
+  // Recurring transfer
+  if (v.type !== 'prepare_recurring_transfer' || !hasExactKeys(v, ['type', 'transfer'])) return false;
   const t = v.transfer;
+  return hasExactKeys(t, ['recipient', 'account', 'amountCents', 'note', 'recurrence', 'nextDate']) &&
+    typeof t.recipient === 'string' && t.recipient.trim().length > 0 && t.recipient.length <= 60 &&
+    typeof t.account === 'string' && /^\d{6,18}$/.test(t.account) &&
+    typeof t.amountCents === 'number' && Number.isSafeInteger(t.amountCents) && t.amountCents > 0 &&
+    typeof t.note === 'string' && t.note.length <= 120 &&
+    typeof t.recurrence === 'string' && ['weekly', 'biweekly', 'monthly'].includes(t.recurrence) &&
+    typeof t.nextDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.nextDate);
+}
+
+/** Shared transfer field validation used by both prepare_transfer and prepare_recurring_transfer. */
+function isValidTransferFields(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const t = value as Record<string, unknown>;
   return hasExactKeys(t, ['recipient', 'account', 'amountCents', 'note']) &&
     typeof t.recipient === 'string' && t.recipient.trim().length > 0 && t.recipient.length <= 60 &&
     typeof t.account === 'string' && /^\d{6,18}$/.test(t.account) &&

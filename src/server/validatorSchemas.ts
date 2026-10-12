@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 export const INTENT_TYPES = [
   'prepare_transfer',
+  'prepare_recurring_transfer',
   'prepare_card_change',
   'update_savings_goal',
   'open_page',
@@ -22,6 +23,11 @@ export interface TransferFields {
   account: string;
   amountCents: number;
   note: string;
+}
+
+export interface RecurringTransferFields extends TransferFields {
+  recurrence: string;
+  nextDate: string;
 }
 
 export interface SavingsGoalFields {
@@ -40,6 +46,7 @@ export interface OpenPageFields {
 export interface ValidatorInterpretation {
   intentType: IntentType;
   transfer?: TransferFields;
+  recurringTransfer?: RecurringTransferFields;
   cardChange?: CardChangeFields;
   savingsGoal?: SavingsGoalFields;
   openPage?: OpenPageFields;
@@ -59,6 +66,15 @@ export const transferFieldsSchema = z.object({
   account: z.string().regex(/^(\d{6,18})?$/),
   amountCents: z.number().int(),
   note: z.string().max(120),
+}).strict();
+
+export const recurringTransferFieldsSchema = z.object({
+  recipient: z.string().max(60),
+  account: z.string().regex(/^(\d{6,18})?$/),
+  amountCents: z.number().int(),
+  note: z.string().max(120),
+  recurrence: z.enum(['weekly', 'biweekly', 'monthly']),
+  nextDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 }).strict();
 
 export const cardChangeFieldsSchema = z.object({
@@ -83,6 +99,7 @@ export const openPageFieldsSchema = z.object({
 const interpretationShape = z.object({
   intentType: intentTypeSchema,
   transfer: transferFieldsSchema.optional(),
+  recurringTransfer: recurringTransferFieldsSchema.optional(),
   cardChange: cardChangeFieldsSchema.optional(),
   savingsGoal: savingsGoalFieldsSchema.optional(),
   openPage: openPageFieldsSchema.optional(),
@@ -92,6 +109,7 @@ const interpretationShape = z.object({
 /** The sub-object each intent must carry. */
 const REQUIRED_DETAIL = {
   prepare_transfer: 'transfer',
+  prepare_recurring_transfer: 'recurringTransfer',
   prepare_card_change: 'cardChange',
   update_savings_goal: 'savingsGoal',
   open_page: 'openPage',

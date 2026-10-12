@@ -1,5 +1,5 @@
 import { isAgentAction, type CriticalAction } from './agent';
-import { formatMoney, validateTransfer, type TransferPayload } from './banking';
+import { formatMoney, validateRecurringTransfer, validateTransfer, type RecurrenceType, type RecurringTransferPayload, type TransferPayload } from './banking';
 import type { GatewayReceipt } from './biometric/protocol';
 
 export const APPROVAL_LIFETIME_MS = 5 * 60 * 1000;
@@ -26,6 +26,22 @@ export function validateTransferPayload(value: unknown, balanceCents: number): T
     || !Number.isSafeInteger(candidate.amountCents) || candidate.amountCents <= 0) return null;
   const amount = `${Math.floor(candidate.amountCents / 100)}.${(candidate.amountCents % 100).toString().padStart(2, '0')}`;
   const validated = validateTransfer({ recipient: candidate.recipient, account: candidate.account, note: candidate.note, amount }, balanceCents);
+  return validated.valid ? validated.transfer : null;
+}
+
+/** Validate a recurring transfer payload at the mutation boundary. */
+export function validateRecurringTransferPayload(value: unknown, balanceCents: number): RecurringTransferPayload | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.recipient !== 'string' || typeof candidate.account !== 'string'
+    || typeof candidate.note !== 'string' || typeof candidate.amountCents !== 'number'
+    || !Number.isSafeInteger(candidate.amountCents) || candidate.amountCents <= 0
+    || typeof candidate.recurrence !== 'string' || typeof candidate.nextDate !== 'string') return null;
+  const amount = `${Math.floor(candidate.amountCents / 100)}.${(candidate.amountCents % 100).toString().padStart(2, '0')}`;
+  const validated = validateRecurringTransfer(
+    { recipient: candidate.recipient, account: candidate.account, note: candidate.note, amount, recurrence: candidate.recurrence as RecurrenceType, nextDate: candidate.nextDate },
+    balanceCents,
+  );
   return validated.valid ? validated.transfer : null;
 }
 
@@ -71,7 +87,7 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
   const unavailable = (id: string) => result(id, 'failed', 'This request is no longer awaiting approval. Nothing was changed.');
 
   const propose = (value: unknown): PendingAction | null => {
-    if (!isAgentAction(value) || (value.type !== 'prepare_transfer' && value.type !== 'prepare_card_change')) return null;
+    if (!isAgentAction(value) || (value.type !== 'prepare_transfer' && value.type !== 'prepare_recurring_transfer' && value.type !== 'prepare_card_change')) return null;
     let action: CriticalAction;
     if (value.type === 'prepare_transfer') {
       const transfer = validateTransferPayload(value.transfer, dependencies.getBalanceCents());
@@ -80,6 +96,13 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
         return null;
       }
       action = Object.freeze({ type: 'prepare_transfer', transfer: Object.freeze(transfer) });
+    } else if (value.type === 'prepare_recurring_transfer') {
+      const transfer = validateRecurringTransferPayload(value.transfer, dependencies.getBalanceCents());
+      if (!transfer) {
+        console.error('[approval] propose — validateRecurringTransferPayload returned null for transfer:', JSON.stringify(value.transfer), 'balanceCents:', dependencies.getBalanceCents());
+        return null;
+      }
+      action = Object.freeze({ type: 'prepare_recurring_transfer', transfer: Object.freeze(transfer) });
     } else {
       action = Object.freeze({ type: 'prepare_card_change', frozen: value.frozen });
     }
@@ -123,6 +146,13 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
           lastResult = result(id, 'failed', 'Transfer not completed. The details, balance or verification changed. Prepare a new request.');
         } else {
           lastResult = result(id, 'completed', `Demo transfer completed: SGD ${formatMoney(transfer.amountCents)} sent to ${transfer.recipient} (account ${transfer.account}).`);
+        }
+      } else if (snapshot.action.type === 'prepare_recurring_transfer') {
+        const transfer = validateRecurringTransferPayload(snapshot.action.transfer, dependencies.getBalanceCents());
+        if (!transfer || !(await dependencies.commit(snapshot.action, receipt))) {
+          lastResult = result(id, 'failed', 'Recurring transfer not completed. The details, balance or verification changed. Prepare a new request.');
+        } else {
+          lastResult = result(id, 'completed', `Recurring transfer set up: SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient} (account ${transfer.account}), ${transfer.recurrence} starting ${transfer.nextDate}.`);
         }
       } else if (snapshot.action.type === 'prepare_card_change') {
         const frozen = snapshot.action.frozen;

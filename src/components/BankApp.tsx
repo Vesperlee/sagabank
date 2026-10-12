@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import { formatMoney } from '../lib/banking';
 import TransferModal from './TransferModal';
+import RecurringTransferModal from './RecurringTransferModal';
 import ChatModal from './ChatModal';
 import ActionApprovalModal from './ActionApprovalModal';
 import SavingsGoalModal from './SavingsGoalModal';
@@ -40,6 +41,7 @@ export default function BankApp() {
   const [chatOpen, setChatOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [savingsOpen, setSavingsOpen] = useState(false);
+  const [recurringOpen, setRecurringOpen] = useState(false);
   const [info, setInfo] = useState<{ title: string; body: string; icon: IconName; action?: { label: string; onPress: () => void } } | null>(null);
   // Reset-to-starting-balance also needs a verified signature + receipt.
   const ledger = useLedger();
@@ -112,6 +114,8 @@ export default function BankApp() {
       return {
         message: action.type === 'prepare_transfer'
           ? `Prepared a demo transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}. Awaiting your approval on the separate review screen. No money has moved.`
+          : action.type === 'prepare_recurring_transfer'
+          ? `Prepared a ${action.transfer.recurrence} recurring transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}, starting ${action.transfer.nextDate}. Awaiting your approval on the separate review screen. No recurring transfer has been set up.`
           : `Prepared a request to ${action.frozen ? 'freeze' : 'unfreeze'} your demo card. Awaiting your approval on the separate review screen. The card has not changed.`,
         approvalId: pending.id,
       };
@@ -121,13 +125,14 @@ export default function BankApp() {
       case 'activity': router.replace('/activity'); break;
       case 'cards': router.replace('/cards'); break;
       case 'transfer': setTransferOpen(true); break;
+      case 'recurring': setRecurringOpen(true); break;
       case 'notifications': showNotifications(); break;
       case 'account': accountInfo(); break;
       case 'help': showHelp(); break;
       case 'preferences': showSettings(); break;
       case 'savings': setSavingsOpen(true); break;
     } });
-    const labels = { overview: 'Overview', activity: 'Activity', cards: 'My cards', transfer: 'Pay & transfer', notifications: 'Notifications', account: 'Account details', help: 'Help & support', preferences: 'Settings', savings: 'Savings goal' };
+    const labels = { overview: 'Overview', activity: 'Activity', cards: 'My cards', transfer: 'Pay & transfer', recurring: 'Recurring transfers', notifications: 'Notifications', account: 'Account details', help: 'Help & support', preferences: 'Settings', savings: 'Savings goal' };
     return { message: `Opened ${labels[action.page]}.` };
   };
   const filteredTransactions = bank.transactions.filter(t => `${t.name} ${t.category}`.toLowerCase().includes(query.toLowerCase()) && (filter === 'All' || (filter === 'Money in' ? t.cents > 0 : t.cents < 0)));
@@ -199,7 +204,7 @@ export default function BankApp() {
                 <View style={[s.mainColumn, columns && { flex: 1.9 }]}>
                   <View style={[s.panel, { paddingBottom: 20 }]}><Text style={s.panelTitle}>What would you like to do?</Text><View style={s.quickActions}>{[
                     { title: 'Send money', icon: 'paper-plane-outline' as IconName, action: () => setTransferOpen(true) },
-                    { title: 'Transfer funds', icon: 'swap-horizontal-outline' as IconName, action: () => setTransferOpen(true) },
+                    { title: 'Recurring', icon: 'repeat-outline' as IconName, action: () => setRecurringOpen(true) },
                     { title: 'My cards', icon: 'card-outline' as IconName, action: () => router.replace('/cards') },
                     { title: 'Ask digi', icon: 'sparkles-outline' as IconName, action: () => setChatOpen(true) },
                   ].map(a => <Button key={a.title} style={s.quickAction} onPress={a.action}><View style={s.quickIcon}><Icon name={a.icon} color={C.red} size={23} /></View><Text style={[s.quickLabel, narrow && { fontSize: 11 }]}>{a.title}</Text></Button>)}</View></View>
@@ -231,6 +236,7 @@ export default function BankApp() {
     </View>
 
     <TransferModal visible={transferOpen} onClose={() => setTransferOpen(false)} balanceCents={bank.balanceCents} />
+    <RecurringTransferModal visible={recurringOpen} onClose={() => setRecurringOpen(false)} balanceCents={bank.balanceCents} />
     <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
     {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
     {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}

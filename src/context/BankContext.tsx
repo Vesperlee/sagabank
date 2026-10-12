@@ -18,13 +18,15 @@
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { CriticalAction } from '../lib/agent';
-import { createApprovalController, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
+import { createApprovalController, validateRecurringTransferPayload, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
 import { isGatewayDraft, type GatewayDraft, type GatewayReceipt } from '../lib/biometric/protocol';
 import { isReceipt, redeemReceipt } from '../lib/biometric/gatewayClient';
 import { DEFAULT_SAVINGS_GOAL, INITIAL_NOTIFICATIONS, isSavingsGoalUpdate, type BankNotification, type SavingsGoal, type SavingsGoalUpdate } from '../lib/demoData';
+import type { RecurringTransferPayload } from '../lib/banking';
 
 export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline'; color: string; background: string };
 export type RecentTransfer = { amountCents: number; timestamp: number };
+export type ScheduledRecurringTransfer = RecurringTransferPayload & { id: string; createdAt: number; active: boolean };
 const initialTransactions: Transaction[] = [
   { id: '1', name: 'Salary credit', category: 'Income', date: 'Today, 9:41 AM', cents: 650000, icon: 'arrow-down-outline', color: '#28886a', background: '#eaf5ef' },
   { id: '2', name: 'The Daily Coffee', category: 'Food & drinks', date: 'Today, 8:30 AM', cents: -650, icon: 'cafe-outline', color: '#a8744c', background: '#faf0e5' },
@@ -46,6 +48,8 @@ type BankState = {
   proposeAction: (action: CriticalAction) => PendingAction | null;
   rejectAction: (id: string) => ActionResult;
   recentTransfers: RecentTransfer[];
+  recurringTransfers: ScheduledRecurringTransfer[];
+  cancelRecurringTransfer: (id: string) => boolean;
 };
 
 /** Ledger-changing operations.  Every one needs a gateway receipt. */
@@ -77,6 +81,8 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
   const [recentTransfers, setRecentTransfers] = useState<RecentTransfer[]>([]);
+  const [recurringTransfers, setRecurringTransfers] = useState<ScheduledRecurringTransfer[]>([]);
+  const recurringSeq = useRef(0);
   /**
    * ── THE ONLY FUNCTION THAT CHANGES BALANCE, HISTORY OR CARD STATE ──
    *
@@ -92,6 +98,10 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     const transfer = draft.type === 'prepare_transfer' ? validateTransferPayload(draft.transfer, balanceRef.current) : null;
     if (draft.type === 'prepare_transfer' && !transfer) return { ok: false, reason: 'insufficient_balance_or_invalid' };
 
+    // Validate recurring transfer at the commit boundary.
+    const recurringTransfer = draft.type === 'prepare_recurring_transfer' ? validateRecurringTransferPayload(draft.transfer, balanceRef.current) : null;
+    if (draft.type === 'prepare_recurring_transfer' && !recurringTransfer) return { ok: false, reason: 'insufficient_balance_or_invalid' };
+
     const redeemed = await redeemReceipt({ receiptId: receipt.receiptId, userId: receipt.userId, deviceId: receipt.deviceId, draft });
     if (!redeemed.ok) return { ok: false, reason: redeemed.reason };
 
@@ -104,6 +114,23 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       setRecentTransfers(previous => [...previous, { amountCents: transfer.amountCents, timestamp: now }]);
       setTransactions(previous => [{ id: `transfer-${id}`, name: transfer.recipient, category: transfer.note || 'Bank transfer', date: 'Just now', cents: -transfer.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
+    } else if (draft.type === 'prepare_recurring_transfer' && recurringTransfer) {
+      // Re-check: the balance may have changed while the server answered.
+      if (validateRecurringTransferPayload(recurringTransfer, balanceRef.current) === null) return { ok: false, reason: 'insufficient_balance_or_invalid' };
+      // The first payment is deducted immediately, just like a regular transfer.
+      balanceRef.current -= recurringTransfer.amountCents;
+      setBalance(balanceRef.current);
+      const id = ++sequence.current;
+      const now = Date.now();
+      setRecentTransfers(previous => [...previous, { amountCents: recurringTransfer.amountCents, timestamp: now }]);
+      setTransactions(previous => [{ id: `transfer-${id}`, name: recurringTransfer.recipient, category: recurringTransfer.note || 'Recurring transfer', date: 'Just now', cents: -recurringTransfer.amountCents, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' }, ...previous]);
+      // Store the scheduled recurring transfer for display.
+      setRecurringTransfers(previous => [...previous, {
+        ...recurringTransfer,
+        id: `recurring-${++recurringSeq.current}`,
+        createdAt: now,
+        active: true,
+      }]);
     } else if (draft.type === 'prepare_card_change') {
       setFrozen(draft.frozen);
     } else if (draft.type === 'reset_demo') {
@@ -111,6 +138,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
       setBalance(STARTING_BALANCE_CENTS);
       setTransactions(initialTransactions);
       setRecentTransfers([]);
+      setRecurringTransfers([]);
       setFrozen(false);
     }
     return { ok: true };
@@ -147,6 +175,14 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     syncApproval();
     return result;
   };
+  const cancelRecurringTransfer = (id: string): boolean => {
+    let found = false;
+    setRecurringTransfers(previous => previous.map(rt => {
+      if (rt.id === id && rt.active) { found = true; return { ...rt, active: false }; }
+      return rt;
+    }));
+    return found;
+  };
   useEffect(() => {
     if (!pendingAction) return;
     const timeout = setTimeout(() => {
@@ -157,7 +193,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timeout);
   }, [pendingAction]);
   return (
-    <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, rejectAction, recentTransfers }}>
+    <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, rejectAction, recentTransfers, recurringTransfers, cancelRecurringTransfer }}>
       <LedgerContext.Provider value={{ commitWithReceipt, approveAction }}>{children}</LedgerContext.Provider>
     </BankContext.Provider>
   );
