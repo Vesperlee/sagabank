@@ -13,7 +13,7 @@
  * critical action (transfer, card change) is signed under the SAME identity
  * that was verified at login.
  */
-import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
 import {
   generateSalt, generateSessionToken, hashPassword, safeEqual,
   type RateLimitConfig, type SessionStore, type UserStore,
@@ -192,7 +192,7 @@ export class AuthGateway {
       this.sessions.delete(token);
       return { ok: false, reason: 'session_expired' };
     }
-    return { ok: true, userId: session.userId };
+    return { ok: true, userId: session.userId, displayName: session.userId };
   }
 
   // ── Logout ───────────────────────────────────────────────────────────

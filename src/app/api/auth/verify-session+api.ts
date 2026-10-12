@@ -1,3 +1,3 @@
-import { verifySessionHandler } from '../../server/auth/http';
+import { verifySessionHandler } from '../../../server/auth/http';
 
 export const GET = verifySessionHandler;

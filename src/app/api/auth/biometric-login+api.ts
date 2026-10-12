@@ -1,3 +1,3 @@
-import { biometricLoginHandler } from '../../server/auth/http';
+import { biometricLoginHandler } from '../../../server/auth/http';
 
 export const POST = biometricLoginHandler;

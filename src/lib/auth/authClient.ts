@@ -9,7 +9,7 @@ type Fail = { ok: false; reason: string; retryAfterMs?: number };
 
 export type LoginResult = { ok: true; token: string; userId: string; displayName: string; expiresAt: number } | Fail;
 export type BiometricChallengeResult = { ok: true; challenge: string; expiresAt: number } | Fail;
-export type VerifyResult = { ok: true; userId: string } | Fail;
+export type VerifyResult = { ok: true; userId: string; displayName: string } | Fail;
 export type EnrollResult = { ok: true } | Fail;
 
 async function post<T extends { ok: boolean }>(path: string, body: unknown): Promise<T | Fail> {

@@ -11,7 +11,7 @@
  * All stores default to in-memory implementations (suitable for a single
  * server process).  A production deployment would swap these for a database.
  */
-import { createHash, randomBytes, timingSafeEqual, type BinaryLike } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -47,7 +47,7 @@ export type RateLimitRecord = {
 
 /** Hash a password with a salt using SHA-256 (demo; production should use Argon2/bcrypt). */
 export function hashPassword(password: string, salt: string): string {
-  return createHash('sha256').update(`${salt}:${password}` as BinaryLike, 'utf8').digest('base64');
+  return createHash('sha256').update(`${salt}:${password}`, 'utf8').digest('base64');
 }
 
 /** Generate a random salt (base64, 16 bytes). */

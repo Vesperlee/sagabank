@@ -146,8 +146,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!active) return;
       if (result.ok) {
         tokenRef.current = stored.token;
-        setUserId(stored.userId);
-        setDisplayName(result.userId === stored.userId ? stored.userId : null);
+        setUserId(result.userId);
+        setDisplayName(result.displayName);
         setStatus('authenticated');
       } else {
         await clearStoredSession();
@@ -225,7 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let signature: string;
     try {
       await signer.enroll(); // Generate a key pair (in a real system this would be persistent)
-      signature = await signer.sign(challengeResult.challenge);
+      signature = await signer.sign(challengeResult.challenge, 'Sign in to digibank');
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Signing failed.' };
     }
