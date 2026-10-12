@@ -273,14 +273,14 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   const onFinalRef = useRef(onFinalTranscript);
   const wantListeningRef = useRef(false);
   const speakingRef = useRef(false);
-  const credRef = useRef<{
+  type TencentCreds = {
     sdkAppId: string;
     secretId: string;
     timestamp: number;
     expired: number;
     signature: string;
     voiceId: string;
-  } | null>(null);
+  };
 
   // Fallback: browser SpeechRecognition (used when Tencent isn't configured)
   const recognitionRef = useRef<unknown>(null);
@@ -291,12 +291,12 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   useEffect(() => { onFinalRef.current = onFinalTranscript; }, [onFinalTranscript]);
 
   /** Fetch RTASR credentials (Cloud API signature) from the server. */
-  const fetchCreds = useCallback(async (): Promise<typeof credRef.current> => {
+  const fetchCreds = useCallback(async (): Promise<TencentCreds | null> => {
     // Always fetch fresh — the signature has a 1-minute expiry
     try {
       const res = await fetch(apiUrl('/api/trtc-sig'), { method: 'POST' });
       if (!res.ok) return null;
-      const body = await res.json() as typeof credRef.current;
+      const body = await res.json() as TencentCreds;
       if (!body?.sdkAppId || !body?.signature) return null;
       return body;
     } catch {

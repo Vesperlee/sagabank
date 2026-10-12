@@ -11,8 +11,7 @@
  *
  * Environment: none required.  Demo user is seeded on first request.
  */
-import { AuthGateway } from './gateway';
-import { seedDemoUser } from './gateway';
+import { AuthGateway, seedDemoUser } from './gateway';
 import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore } from './stores';
 
 const MAX_BODY_BYTES = 8 * 1024;

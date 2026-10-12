@@ -14,14 +14,11 @@
  * SAME userId that was verified here.
  */
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
-
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
 const C = { red: '#e52032', ink: '#1c2930', muted: '#78828a', border: '#eceef0', bg: '#f7f8fa', pink: '#fff0f1', green: '#278368' };
 
@@ -124,7 +121,7 @@ export default function LoginScreen() {
             <Text style={s.heroLabel}>SECURE DIGITAL BANKING</Text>
             <Text style={s.heroTitle}>Sign in to your account</Text>
             <Text style={s.heroSubtitle}>
-              Your identity is verified by the bank's authentication server. Every
+              Your identity is verified by the bank&apos;s authentication server. Every
               transfer and card change requires a second biometric check.
             </Text>
           </LinearGradient>
@@ -245,7 +242,7 @@ export default function LoginScreen() {
           <View style={s.securityNote}>
             <Ionicons name="shield-checkmark-outline" size={14} color="#a0a8ae" />
             <Text style={s.securityText}>
-              Your password and fingerprint are verified by the bank's authentication
+              Your password and fingerprint are verified by the bank&apos;s authentication
               server with rate limiting. All transactions require a separate Face ID
               verification and a cryptographic signature bound to your session.
             </Text>

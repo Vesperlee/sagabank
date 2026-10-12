@@ -12,12 +12,11 @@
  * use AsyncStorage via a dynamic import to avoid bundling issues on web.
  * A production native app should use expo-secure-store instead.
  */
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   describeAuthFailure, enrollBiometricLogin, getBiometricChallenge, loginWithBiometric, loginWithPassword, logout, verifySession,
 } from '../lib/auth/authClient';
 import { createWebCryptoMockSigner } from '../lib/biometric/webCryptoMockSigner';
-import type { BiometricSigner } from '../lib/biometric/signer';
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
 
@@ -112,25 +111,11 @@ async function scanFingerprint(promptMessage: string): Promise<boolean> {
   return true;
 }
 
-async function hasBiometricHardware(): Promise<boolean> {
-  try {
-    const LocalAuthentication = await import('expo-local-authentication' as string).catch(() => null);
-    if (LocalAuthentication && typeof LocalAuthentication.hasHardwareAsync === 'function') {
-      const types = await LocalAuthentication.supportedAuthenticationTypesAsync?.().catch(() => []);
-      // type 1 = fingerprint
-      return Array.isArray(types) && types.length > 0;
-    }
-  } catch { /* not available */ }
-  // On web, report false (no native fingerprint hardware).
-  return false;
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [userId, setUserId] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const tokenRef = useRef<string | null>(null);
-  const initRef = useRef(false);
+  const [token, setToken] = useState<string | null>(null);
 
   // On mount: check for a stored session token and verify it with the server.
   useEffect(() => {
@@ -145,7 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const result = await verifySession(stored.token);
       if (!active) return;
       if (result.ok) {
-        tokenRef.current = stored.token;
+        setToken(stored.token);
         setUserId(result.userId);
         setDisplayName(result.displayName);
         setStatus('authenticated');
@@ -160,7 +145,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (uid: string, password: string): Promise<{ ok: boolean; error?: string }> => {
     const result = await loginWithPassword(uid, password);
     if (result.ok) {
-      tokenRef.current = result.token;
+      setToken(result.token);
       setUserId(result.userId);
       setDisplayName(result.displayName);
       setStatus('authenticated');
@@ -171,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const enrollBiometric = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
-    if (!tokenRef.current || !userId) {
+    if (!token || !userId) {
       return { ok: false, error: 'You must be logged in to enroll biometric login.' };
     }
 
@@ -200,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Enrollment failed.' };
     }
-  }, [userId]);
+  }, [userId, token]);
 
   const loginWithFingerprint = useCallback(async (uid: string): Promise<{ ok: boolean; error?: string }> => {
     // 1. Get a challenge from the server.
@@ -238,7 +223,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       algorithm: signer.algorithm,
     });
     if (loginResult.ok) {
-      tokenRef.current = loginResult.token;
+      setToken(loginResult.token);
       setUserId(loginResult.userId);
       setDisplayName(loginResult.displayName);
       setStatus('authenticated');
@@ -249,19 +234,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logoutFn = useCallback(async (): Promise<void> => {
-    const token = tokenRef.current;
     if (token) {
       await logout(token);
     }
-    tokenRef.current = null;
+    setToken(null);
     setUserId(null);
     setDisplayName(null);
     setStatus('unauthenticated');
     await clearStoredSession();
-  }, []);
+  }, [token]);
 
   return (
-    <AuthContext.Provider value={{ status, userId, displayName, token: tokenRef.current, login, loginWithFingerprint, enrollBiometric, logout: logoutFn }}>
+    <AuthContext.Provider value={{ status, userId, displayName, token, login, loginWithFingerprint, enrollBiometric, logout: logoutFn }}>
       {children}
     </AuthContext.Provider>
   );

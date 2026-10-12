@@ -13,12 +13,11 @@
  * critical action (transfer, card change) is signed under the SAME identity
  * that was verified at login.
  */
-import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
+import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
 import {
-  generateSalt, generateSessionToken, hashPassword, safeEqual,
-  type RateLimitConfig, type SessionStore, type UserStore,
+  DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, hashPassword, safeEqual,
+  type RateLimitConfig, type RateLimitStore, type SessionStore, type UserStore,
 } from './stores';
-import { DEFAULT_RATE_LIMIT, type RateLimitStore } from './stores';
 
 export type AuthFailure =
   | 'invalid_request' | 'user_not_found' | 'wrong_password'
@@ -36,8 +35,6 @@ export type AuthGatewayOptions = {
   sessionTtlMs?: number;
   now?: () => number;
 };
-
-type Result<T> = ({ ok: true } & T) | { ok: false; reason: AuthFailure; retryAfterMs?: number };
 
 const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
