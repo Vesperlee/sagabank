@@ -4,7 +4,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, usePathname } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useBank, type Transaction } from '../context/BankContext';
+import { useBank, useLedger, type Transaction } from '../context/BankContext';
+import type { BiometricAuthResult } from '../context/BiometricContext';
+import BiometricChallengeModal from './BiometricChallengeModal';
 import { formatMoney } from '../lib/banking';
 import TransferModal from './TransferModal';
 import ChatModal from './ChatModal';
@@ -36,7 +38,10 @@ export default function BankApp() {
   const [chatOpen, setChatOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [savingsOpen, setSavingsOpen] = useState(false);
-  const [info, setInfo] = useState<{ title: string; body: string; icon: IconName } | null>(null);
+  const [info, setInfo] = useState<{ title: string; body: string; icon: IconName; action?: { label: string; onPress: () => void } } | null>(null);
+  // Reset-to-starting-balance also needs a verified signature + receipt.
+  const ledger = useLedger();
+  const [resetVerifying, setResetVerifying] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const hasNotification = bank.notifications.some(notification => !notification.read);
@@ -75,7 +80,23 @@ export default function BankApp() {
     openInfo('Notifications', `${body}\n\nThese are sample notifications for this demo.`, 'notifications-outline');
   };
   const showHelp = () => openInfo('Help & support', 'Ask digi about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
-  const showSettings = () => openInfo('Settings', `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.`, 'settings-outline');
+  const showSettings = () => setInfo({
+    title: 'Settings',
+    body: `Account holder: John Doe\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.`,
+    icon: 'settings-outline',
+    action: { label: 'Reset demo to starting balance', onPress: () => { setInfo(null); setResetVerifying(true); } },
+  });
+  const onResetVerified = async (result: BiometricAuthResult) => {
+    setResetVerifying(false);
+    if (!result.success || !result.receipt) {
+      openInfo('Reset not completed', result.reason, 'alert-circle-outline');
+      return;
+    }
+    const outcome = await ledger.commitWithReceipt(result.receipt, { type: 'reset_demo' });
+    openInfo(outcome.ok ? 'Demo reset' : 'Reset not completed', outcome.ok
+      ? `Your demo balance is back to SGD ${formatMoney(8_000_000)} and demo transactions were cleared.`
+      : 'The bank could not confirm this verified reset. Nothing was changed.', outcome.ok ? 'refresh-outline' : 'alert-circle-outline');
+  };
   const handleAgentAction = (action: AgentAction): { message: string; approvalId?: string } => {
     if (!isAgentAction(action)) return { message: 'This action is not supported. Nothing was changed.' };
     if (action.type === 'update_savings_goal') {
@@ -207,11 +228,12 @@ export default function BankApp() {
       </View>
     </View>
 
-    <TransferModal visible={transferOpen} onClose={() => setTransferOpen(false)} balanceCents={bank.balanceCents} onTransfer={bank.transfer} />
+    <TransferModal visible={transferOpen} onClose={() => setTransferOpen(false)} balanceCents={bank.balanceCents} />
     <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
     {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
     {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}
-    <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView><Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
+    <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView>{info?.action && <Button onPress={info.action.onPress} label={info.action.label} style={[s.resetButton, { marginTop: 22 }]}><Icon name="refresh-outline" color={C.red} size={18} /><Text style={s.resetText}>{info.action.label}</Text></Button>}<Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: info?.action ? 12 : 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
+    <BiometricChallengeModal visible={resetVerifying} actionLabel="reset the demo to its starting balance" draft={{ type: 'reset_demo' }} onResult={(r) => { void onResetVerified(r); }} onClose={() => setResetVerifying(false)} />
   </SafeAreaView>;
 }
 
@@ -234,6 +256,6 @@ const s = StyleSheet.create({
   insightCard: { padding: 23, backgroundColor: '#f1eeeb', borderRadius: 15, overflow: 'hidden', borderWidth: 1, borderColor: '#eae5e1' }, insightLabel: { fontSize: 8, letterSpacing: 1.3, color: '#a7786e', fontWeight: '700' }, insightTitle: { fontSize: 23, lineHeight: 29, letterSpacing: -0.8, fontWeight: '600', color: '#3c3937', marginTop: 15 }, insightBody: { fontSize: 11, lineHeight: 18, color: '#999088', marginTop: 10 }, assistantButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#ded8d1', marginTop: 18 }, assistantButtonText: { fontSize: 11, fontWeight: '600', color: '#514b46' },
   footerNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 28 }, footerText: { fontSize: 10, color: '#a1a8ae', flexShrink: 1 }, floatingChat: { position: 'absolute', right: 26, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 19, height: 49, backgroundColor: C.red, borderRadius: 25, boxShadow: '0 5px 18px rgba(211,24,47,0.22)' }, floatingChatText: { color: '#fff', fontSize: 13, fontWeight: '600' }, onlineDot: { position: 'absolute', top: 0, right: 2, width: 10, height: 10, borderRadius: 5, backgroundColor: '#6fca9b', borderWidth: 2, borderColor: '#f7f8fa' },
   bottomNav: { flexDirection: 'row', backgroundColor: '#fff', paddingTop: 11, borderTopWidth: 1, borderColor: '#e9edf0' }, bottomItem: { flex: 1, gap: 5, alignItems: 'center', paddingTop: 5, paddingBottom: 3 }, bottomLabel: { fontSize: 10, color: '#858e96' }, bottomActive: { position: 'absolute', top: -11, height: 3, width: 25, borderBottomLeftRadius: 2, borderBottomRightRadius: 2, backgroundColor: C.red },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(18,29,38,0.42)', justifyContent: 'center', alignItems: 'center', padding: 20 }, infoModal: { width: '100%', maxWidth: 440, backgroundColor: '#fff', borderRadius: 23, padding: 28 }, infoTitle: { fontSize: 23, lineHeight: 30, fontWeight: '700', color: C.ink, marginTop: 23, marginBottom: 14 }, infoBody: { fontSize: 14, lineHeight: 23, color: '#75808a' }, primaryButton: { minHeight: 48, borderRadius: 10, backgroundColor: C.red, paddingHorizontal: 21, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 10 }, primaryText: { fontSize: 14, color: '#fff', fontWeight: '600' }, secondaryButton: { minHeight: 48, borderWidth: 1, borderColor: '#f7dfe2', backgroundColor: '#fff4f5', borderRadius: 10, flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'center' }, detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 14, paddingVertical: 21, borderBottomWidth: 1, borderColor: C.border }, detailValue: { fontSize: 12, fontWeight: '600', color: C.ink, flexShrink: 1, textAlign: 'right' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(18,29,38,0.42)', justifyContent: 'center', alignItems: 'center', padding: 20 }, infoModal: { width: '100%', maxWidth: 440, backgroundColor: '#fff', borderRadius: 23, padding: 28 }, infoTitle: { fontSize: 23, lineHeight: 30, fontWeight: '700', color: C.ink, marginTop: 23, marginBottom: 14 }, infoBody: { fontSize: 14, lineHeight: 23, color: '#75808a' }, primaryButton: { minHeight: 48, borderRadius: 10, backgroundColor: C.red, paddingHorizontal: 21, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 10 }, primaryText: { fontSize: 14, color: '#fff', fontWeight: '600' }, resetButton: { minHeight: 46, borderWidth: 1, borderColor: '#f7dfe2', backgroundColor: '#fff4f5', borderRadius: 10, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14 }, resetText: { fontSize: 13, color: C.red, fontWeight: '600' }, secondaryButton: { minHeight: 48, borderWidth: 1, borderColor: '#f7dfe2', backgroundColor: '#fff4f5', borderRadius: 10, flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'center' }, detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 14, paddingVertical: 21, borderBottomWidth: 1, borderColor: C.border }, detailValue: { fontSize: 12, fontWeight: '600', color: C.ink, flexShrink: 1, textAlign: 'right' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 13, backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 10 }, searchInput: { flex: 1, paddingVertical: 14, fontSize: 13, color: C.ink }, filter: { paddingVertical: 9, paddingHorizontal: 15, borderRadius: 20, backgroundColor: '#f6f7f8' }, filterActive: { backgroundColor: C.pink }, filterText: { fontSize: 12, color: C.muted, fontWeight: '600' }, empty: { paddingVertical: 50, alignItems: 'center', gap: 12 }, activitySummary: { padding: 25, borderRadius: 15, borderWidth: 1, borderColor: C.border, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 20, marginBottom: 22 }, summaryAmount: { fontSize: 28, fontWeight: '700', color: C.ink, marginTop: 9, letterSpacing: -0.7 },
 });

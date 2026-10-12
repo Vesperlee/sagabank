@@ -61,7 +61,33 @@ The model receives five allowlisted tools: `open_page`, `prepare_transfer`, `pre
 
 Critical requests open a review screen outside the AI conversation. Each request has a copied, frozen snapshot, a unique local ID, and a five-minute expiry. Only the screen's approval handler can execute the request through the app flow. It consumes the ID before mutation, checks the current balance again, and records completion or failure. Rejected, dismissed, expired, already-used, and superseded requests cannot execute. A typed or spoken confirmation inside chat does not approve a request.
 
-This is a local demonstration of an approval boundary, not real-bank authentication or authorization. State and approvals live in the client and reset when the app restarts. A production financial integration would need server-enforced permissions, authenticated human approval bound to exact transaction details, durable idempotency, and an audit record.
+This is a demonstration of an approval boundary, not real-bank authentication or authorization. A production financial integration would also need user authentication, a server-side ledger, durable idempotency and a durable shared store (see below).
+
+## Biometric transaction signing
+
+Every ledger change (chat-approved transfer or card change, manual transfer, and *Settings → Reset demo to starting balance*) needs a signature from a key on the device, verified by the server:
+
+1. **Enrollment.** The device creates a key pair and sends only its **public key** (`POST /api/biometric/enroll`). No biometric data is stored or transmitted; the fingerprint only unlocks the private key on the device. Re-enrolling replaces the key and cancels outstanding challenges; `POST /api/biometric/revoke` disables a device.
+2. **Challenge.** `POST /api/gateway/challenge` returns a one-time challenge = `SHA-256(canonical JSON of {draft, nonce, expiresAt, userId, deviceId})`, valid for 2 minutes.
+3. **Signature.** The device signs the challenge string after the biometric prompt. `POST /api/gateway/execute` verifies it against the enrolled public key and checks that the challenge is for **this** draft, unexpired and unused. Any failure, including a cancelled prompt, rejects the transaction; a challenge gets exactly one attempt.
+4. **Receipt.** On success the server issues a single-use receipt (60 s) bound to the draft hash. The app's ledger function redeems it (`POST /api/gateway/redeem`) and only then changes anything.
+
+Wire format (`src/lib/biometric/protocol.ts`): public key = X.509 SubjectPublicKeyInfo DER, base64. Primary algorithm `ecdsa-p256-sha256` (SHA256withECDSA, DER signature, base64); `rsa-pkcs1-sha256` is also accepted as a fallback for `react-native-biometrics`. The signed message is the UTF-8 bytes of the challenge string.
+
+Signers sit behind one `BiometricSigner` interface (`src/lib/biometric/signer.ts`): the Android Keystore signer (local Expo module, **not written yet**, so it reports itself unavailable), a WebCrypto **MOCK** signer for the browser demo, and a Node simulator used by the tests.
+
+**The ledger lives client-side in this prototype.** Balance, history and card state are held in app memory (`src/context/BankContext.tsx`). Exactly one function, `commitWithReceipt`, changes them, and it refuses without a receipt the server accepts. Chat, planner and validator code has no path to it (`tests/ledgerBoundary.test.ts`). The server enforces the signature and the receipt, but a modified client could still edit its own memory; a real bank must keep the ledger on the server.
+
+Environment (see `.env.example`):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEMO_MOCK_BIOMETRIC` | `false` | `true` lets the browser demo sign with a software key. The approval screen then shows a **MOCK** label. With `false` and no hardware signer, critical actions are refused. |
+| `BIOMETRIC_KEYSTORE_PATH` | `.data/biometric-device-keys.json` | Enrolled public keys (JSON file, survives restarts). |
+| `BIOMETRIC_AUDIT_PATH` | `.data/biometric-audit.jsonl` | Audit log: time, user, device, draft hash, result, failure reason. No signatures, keys or account numbers. |
+| `EXPO_PUBLIC_API_BASE_URL` | empty (same origin) | Backend URL for the app. Required for the Android APK. |
+
+Challenges and receipts are in memory, and enrolled keys are in a local file. That works for `npx expo start` or `expo serve` on one machine. On EAS Hosting (serverless) the file is not writable and memory is per instance, so enrollment fails closed there until the stores (`src/server/biometric/stores.ts`) are backed by a shared database or KV.
 
 ## Configure AI chat
 

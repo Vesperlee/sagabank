@@ -65,7 +65,7 @@ const MODEL = 'z-ai/glm-5.3:thinking';
 // (https://nano-gpt.com/api/v1/chat/completions).  Execution of critical
 // actions is reachable ONLY through the confirmation + biometric signature
 // path in the client (ActionApprovalModal → BiometricChallengeModal →
-// approveAction → approval controller → transfer/setFrozen).
+// gateway receipt → approveAction → ledger commitWithReceipt).
 //
 // Tools may navigate or edit goal metadata, but cannot approve or execute critical operations.
 const AGENT_TOOLS = [

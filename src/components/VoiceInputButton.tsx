@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { createVoiceCapture, INITIAL_VOICE_STATE, VoiceInputError } from '../lib/voiceCapture';
 import { createWebVoiceRecorder } from '../lib/webVoiceRecorder';
+import { apiUrl } from '../lib/apiBase';
 
 export type VoiceInputButtonProps = {
   active: boolean;
@@ -25,7 +26,7 @@ async function transcribe(uri: string, signal: AbortSignal): Promise<string> {
     // React Native's FormData accepts a local file descriptor; DOM's type only lists Blob.
     body.append('file', { uri, name: 'voice.m4a', type: 'audio/mp4' } as unknown as Blob);
   }
-  const response = await fetch('/api/transcribe', {
+  const response = await fetch(apiUrl('/api/transcribe'), {
     method: 'POST', body, signal,
   });
   const data: unknown = await response.json();

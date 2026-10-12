@@ -21,6 +21,7 @@ import type { BankNotification, SavingsGoal } from '../lib/demoData';
 import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
 import LiveSpeechButton from './LiveSpeechButton';
+import { apiUrl } from '../lib/apiBase';
 
 export type ChatModalProps = {
   visible: boolean;
@@ -161,7 +162,7 @@ export default function ChatModal({
     let failure = "Couldn't reach the assistant. Check your connection and try again.";
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

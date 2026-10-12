@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiUrl } from './apiBase';
 
 export type LiveSpeechState = 'idle' | 'listening' | 'processing';
 
@@ -293,7 +294,7 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   const fetchCreds = useCallback(async (): Promise<typeof credRef.current> => {
     // Always fetch fresh — the signature has a 1-minute expiry
     try {
-      const res = await fetch('/api/trtc-sig', { method: 'POST' });
+      const res = await fetch(apiUrl('/api/trtc-sig'), { method: 'POST' });
       if (!res.ok) return null;
       const body = await res.json() as typeof credRef.current;
       if (!body?.sdkAppId || !body?.signature) return null;
@@ -397,7 +398,7 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     setState('processing');
 
     try {
-      const res = await fetch('/api/tts', {
+      const res = await fetch(apiUrl('/api/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: clean }),

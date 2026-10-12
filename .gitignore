@@ -50,3 +50,6 @@ coverage/
 # generated native folders
 /ios
 /android
+
+# biometric gateway: enrolled public keys + audit log (local server only)
+.data/

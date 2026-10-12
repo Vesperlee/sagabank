@@ -1,5 +1,6 @@
 import { isAgentAction, type CriticalAction } from './agent';
 import { formatMoney, validateTransfer, type TransferPayload } from './banking';
+import type { GatewayReceipt } from './biometric/protocol';
 
 export const APPROVAL_LIFETIME_MS = 5 * 60 * 1000;
 
@@ -30,13 +31,20 @@ export function validateTransferPayload(value: unknown, balanceCents: number): T
 
 type ApprovalDependencies = {
   getBalanceCents: () => number;
-  transfer: (transfer: TransferPayload) => boolean;
-  setFrozen: (frozen: boolean) => void;
+  /**
+   * The app's single ledger function (BankContext.commitWithReceipt).  It
+   * redeems the server-issued receipt for exactly this action and only then
+   * changes anything.  Resolves true when the change was applied.
+   */
+  commit: (action: CriticalAction, receipt: GatewayReceipt) => Promise<boolean>;
   now?: () => number;
 };
 
 /**
- * A local demo approval boundary. The model can propose actions, but only the
+ * A local demo approval boundary.  It holds the reviewed request; it does not
+ * change the ledger itself.  Approval needs a receipt from the server's
+ * biometric signature gateway, which the ledger redeems before applying.
+ The model can propose actions, but only the
  * separate approval screen receives access to approve/reject through the UI.
  * This is not a substitute for server-side authorization in a real bank.
  *
@@ -49,11 +57,9 @@ type ApprovalDependencies = {
  *
  *   ChatReply.action → ChatModal → onAction → proposeAction() [stores, no mutation]
  *     → ActionApprovalModal → BiometricChallengeModal → [signature verified]
- *     → approveAction(id) → approve() → dependencies.transfer()/setFrozen()
- *
- * The `approve` function (below) is the single call site that invokes
- * `dependencies.transfer()` and `dependencies.setFrozen()`.  It is only
- * reachable after a biometric signature challenge succeeds.
+ *     → server gateway verifies the device signature → receipt
+ *     → approveAction(id, receipt) → approve() → dependencies.commit(action, receipt)
+ *     → ledger redeems the receipt (server: single-use, unexpired, draft hash matches) → applies
  */
 export function createApprovalController(dependencies: ApprovalDependencies) {
   const now = dependencies.now ?? Date.now;
@@ -91,37 +97,38 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
   };
 
   /**
-   * SOLE EXECUTION ENTRY POINT for critical banking actions.
+   * Approve the pending request with a gateway receipt.
    *
-   * This is the ONLY function in the entire codebase that calls
-   * `dependencies.transfer()` (mutates balance) or
-   * `dependencies.setFrozen()` (mutates card state).
-   *
-   * Reachable ONLY through the confirmation + biometric signature path —
-   * never directly from the planner or validator.  The pending action is
-   * consumed synchronously before any mutation, preventing double-execution.
+   * The pending action is consumed synchronously before anything else, so
+   * repeat clicks and re-entrant calls can never apply the same request twice.
+   * Without a receipt nothing is attempted.  The ledger (dependencies.commit)
+   * is the only code that changes balance, history or card state.
    */
-  const approve = (id: string): ActionResult => {
+  const approve = async (id: string, receipt: GatewayReceipt | null | undefined): Promise<ActionResult> => {
     if (!pending || pending.id !== id) return unavailable(id);
     const expired = expire(id);
     if (expired) return expired;
     const snapshot = pending!;
-    // Consume synchronously before calling any mutation, so repeat clicks and
-    // re-entrant calls can never execute the same approved request twice.
     pending = null;
+    if (!receipt || typeof receipt.receiptId !== 'string' || typeof receipt.draftHash !== 'string') {
+      lastResult = result(id, 'failed', 'Biometric signature was not verified. Nothing was changed.');
+      return lastResult;
+    }
     try {
       if (!isAgentAction(snapshot.action)) {
         lastResult = result(id, 'failed', 'This request is invalid. Nothing was changed.');
       } else if (snapshot.action.type === 'prepare_transfer') {
         const transfer = validateTransferPayload(snapshot.action.transfer, dependencies.getBalanceCents());
-        if (!transfer || !dependencies.transfer(transfer)) {
-          lastResult = result(id, 'failed', 'Transfer not completed. The details or available balance changed. Prepare a new request.');
+        if (!transfer || !(await dependencies.commit(snapshot.action, receipt))) {
+          lastResult = result(id, 'failed', 'Transfer not completed. The details, balance or verification changed. Prepare a new request.');
         } else {
           lastResult = result(id, 'completed', `Demo transfer completed: SGD ${formatMoney(transfer.amountCents)} sent to ${transfer.recipient} (account ${transfer.account}).`);
         }
       } else if (snapshot.action.type === 'prepare_card_change') {
-        dependencies.setFrozen(snapshot.action.frozen);
-        lastResult = result(id, 'completed', snapshot.action.frozen ? 'Your demo card is now frozen.' : 'Your demo card is now unfrozen.');
+        const frozen = snapshot.action.frozen;
+        lastResult = (await dependencies.commit(snapshot.action, receipt))
+          ? result(id, 'completed', frozen ? 'Your demo card is now frozen.' : 'Your demo card is now unfrozen.')
+          : result(id, 'failed', 'Card change not completed. Verification failed. Nothing was changed.');
       } else {
         lastResult = result(id, 'failed', 'This request is invalid. Nothing was changed.');
       }

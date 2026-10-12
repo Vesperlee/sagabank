@@ -2,15 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { useBank } from '../context/BankContext';
+import { useBank, useLedger } from '../context/BankContext';
 import { formatMoney } from '../lib/banking';
 import type { ActionResult } from '../lib/approval';
 import BiometricChallengeModal from './BiometricChallengeModal';
-import type { BiometricAuthResult } from '../lib/biometricCrypto';
+import type { BiometricAuthResult } from '../context/BiometricContext';
 
 /** Mounted by BankApp outside the chat so chat text can never approve an action. */
 export default function ActionApprovalModal({ onClose }: { onClose: () => void }) {
   const bank = useBank();
+  const ledger = useLedger();
   const { height, width } = useWindowDimensions();
   // Keep the reviewed snapshot and receipt visible after the request is consumed.
   const [request] = useState(bank.pendingAction);
@@ -123,12 +124,14 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
       <BiometricChallengeModal
         visible={bioVisible}
         actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : 'approve card change'}
+        draft={request?.action ?? null}
         onResult={(bioResult: BiometricAuthResult) => {
           setBioVisible(false);
-          if (bioResult.success && bioPendingApprove && request) {
-            // Signature verified — proceed with the approved action.
-            setLocalResult(bank.approveAction(request.id));
+          if (bioResult.success && bioResult.receipt && bioPendingApprove && request) {
+            // Gateway verified the signature over this exact request and issued a
+            // receipt; the ledger redeems it before changing anything.
             setBioPendingApprove(false);
+            void ledger.approveAction(request.id, bioResult.receipt).then(setLocalResult);
           } else {
             // Face ID failed or signature mismatch — deny the transfer.
             setBioError(bioResult.reason);

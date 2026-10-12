@@ -14,18 +14,22 @@ test('visible menu names resolve to their allowed pages with common polite wordi
   ]) assert.deepEqual(resolveChatCommand(command, {})?.action, { type: 'open_page', page }, command);
 });
 
-test('freeze then unfreeze needs separate approval for each and restores the active card', () => {
+test('freeze then unfreeze needs separate approval for each and restores the active card', async () => {
   let frozen = false;
-  const approvals = createApprovalController({ getBalanceCents: () => 100, transfer: () => false, setFrozen: value => { frozen = value; } });
+  const receipt = { receiptId: 'rc_test', draftHash: 'h', userId: 'demo-user', deviceId: 'd', signerKind: 'simulated' as const, issuedAt: 0, expiresAt: Number.MAX_SAFE_INTEGER };
+  const approvals = createApprovalController({
+    getBalanceCents: () => 100,
+    commit: async (action) => { if (action.type === 'prepare_card_change') frozen = action.frozen; return true; },
+  });
   for (const [command, desired] of [['Freeze my card', true], ['Please unfreeze the card', false]] as const) {
     const result = resolveChatCommand(command, { frozen });
     assert.deepEqual(result?.action, { type: 'prepare_card_change', frozen: desired });
     const pending = approvals.propose(result?.action)!;
     assert.ok(pending);
     assert.notEqual(frozen, desired, 'preparing must not mutate card status');
-    assert.equal(approvals.approve(pending.id).status, 'completed');
+    assert.equal((await approvals.approve(pending.id, receipt)).status, 'completed');
     assert.equal(frozen, desired);
-    assert.equal(approvals.approve(pending.id).status, 'failed');
+    assert.equal((await approvals.approve(pending.id, receipt)).status, 'failed');
   }
   assert.equal(resolveChatCommand('Unfreeze my card', { frozen })?.action, undefined);
   assert.match(resolveChatCommand('Unfreeze my card', { frozen })!.reply, /already active/);
