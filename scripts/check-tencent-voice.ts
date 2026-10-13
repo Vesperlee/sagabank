@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { getTencentConfig, genUserSig } from '../src/server/tencentSig';
 import { callTencent, TencentApiError } from '../src/server/tencentApi';
-import { synthesizeSpeech } from '../src/server/tencentTts';
 
 // Loads .env.local via Node's --env-file flag. Never prints credentials or signatures.
 async function main() {
@@ -9,13 +8,6 @@ async function main() {
   if (!config?.secretId || !config.cloudSecretKey) throw new Error('Missing Tencent configuration.');
   const api = { service: 'trtc' as const, version: '2019-07-22', secretId: config.secretId, secretKey: config.cloudSecretKey, region: config.region };
   let failed = false;
-  try {
-    const result = await synthesizeSpeech('Hello.', { ...config, secretKey: config.cloudSecretKey, voiceType: config.ttsVoiceType });
-    console.log(`Tencent TTS: passed (${Buffer.from(result.audioBase64, 'base64').length} audio bytes).`);
-  } catch (error) {
-    console.log(`Tencent TTS: ${error instanceof TencentApiError ? error.code : 'connection failed'}`);
-    failed = true;
-  }
   let taskId = '';
   try {
     const id = randomBytes(8).toString('hex');

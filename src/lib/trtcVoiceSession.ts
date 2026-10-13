@@ -4,7 +4,6 @@ export type VoiceSessionOptions = {
   mode: VoiceMode;
   transport: VoiceTransport;
   request: (path: string, body: object, signal?: AbortSignal) => Promise<Record<string, unknown>>;
-  play: (chunks: string[], signal: AbortSignal) => Promise<void>;
   onState: (state: VoiceState) => void;
   onTurn: (text: string, signal: AbortSignal) => Promise<string | null>;
   onDraft: (text: string) => void;
@@ -69,12 +68,7 @@ export function createTrtcVoiceSession(options: VoiceSessionOptions) {
       const reply = await options.onTurn(text, controller.signal);
       if (stopped) return;
       if (!reply) { await stop(); return; }
-      emit({ phase: 'speaking', transcript: '' });
-      const result = await options.request('/api/tts', { text: reply }, controller.signal);
-      if (stopped) return;
-      if (!Array.isArray(result.audio) || !result.audio.length || !result.audio.every(item => typeof item === 'string')) throw new Error('No speech audio was returned.');
-      await options.play(result.audio, controller.signal);
-      if (stopped) return;
+      // Replies stay in chat; resume listening as soon as the text turn finishes.
       await transport.mute(false);
       if (!stopped) emit({ phase: 'listening', transcript: '' });
     } catch (error) { fail(error instanceof Error ? error.message : 'Voice conversation failed. Please try again.'); }

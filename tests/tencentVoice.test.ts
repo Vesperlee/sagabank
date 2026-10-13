@@ -5,9 +5,9 @@ import test from 'node:test';
 import { genUserSig, getTencentConfig } from '../src/server/tencentSig';
 import { createTrtcSessionHandler } from '../src/server/trtcSession';
 import { callTencent, signedHeaders } from '../src/server/tencentApi';
-import { speechChunks, synthesizeLongSpeech } from '../src/server/tencentTts';
+import { POST as removedTts } from '../src/app/api/tts+api';
 
-const config = { sdkAppId: '1400000000', secretKey: 'trtc-secret', cloudSecretKey: 'cloud-secret', secretId: 'cloud-id', region: 'ap-singapore', ttsVoiceType: '1010' };
+const config = { sdkAppId: '1400000000', secretKey: 'trtc-secret', cloudSecretKey: 'cloud-secret', secretId: 'cloud-id', region: 'ap-singapore' };
 const request = (body: object, origin = 'http://localhost:8081') => new Request('http://localhost:8081/api/trtc-session', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) });
 const decode = (sig: string) => JSON.parse(inflateSync(Buffer.from(sig.replace(/\*/g, '+').replace(/-/g, '/').replace(/_/g, '='), 'base64')).toString());
 
@@ -24,10 +24,10 @@ test('UserSig follows TLS 2.0 including compressed JSON, duration and signed con
 });
 
 test('Cloud API signing binds POST, payload, date, service and canonical headers', () => {
-  const options = { service: 'tts' as const, action: 'TextToVoice', version: '2019-08-23', secretId: 'id', secretKey: 'key', region: 'ap-singapore' };
+  const options = { service: 'trtc' as const, action: 'StopAITranscription', version: '2019-07-22', secretId: 'id', secretKey: 'key', region: 'ap-singapore' };
   const headers = signedHeaders('{"Text":"Hello"}', options, 1700000000);
-  assert.equal(headers.Host, 'tts.intl.tencentcloudapi.com');
-  assert.match(headers.Authorization, /Credential=id\/2023-11-14\/tts\/tc3_request/);
+  assert.equal(headers.Host, 'trtc.intl.tencentcloudapi.com');
+  assert.match(headers.Authorization, /Credential=id\/2023-11-14\/trtc\/tc3_request/);
   assert.notEqual(headers.Authorization, signedHeaders('{"Text":"Goodbye"}', options, 1700000000).Authorization);
   assert.match(headers.Authorization, /SignedHeaders=content-type;host,/);
 });
@@ -87,21 +87,20 @@ test('does not leak provider messages or credentials in client errors', async ()
   assert.ok(!body.includes(config.cloudSecretKey));
 });
 
-test('TTS preserves long Unicode replies and aborts between chunks', async () => {
-  const text = 'Hello, 你好! '.repeat(50).trim();
-  const chunks = speechChunks(text);
-  assert.equal(chunks.join(''), text);
-  assert.ok(chunks.every(chunk => Buffer.byteLength(chunk) <= 420));
-  const controller = new AbortController();
+test('the removed TTS endpoint cannot invoke a provider, even for old clients', async () => {
+  const originalFetch = globalThis.fetch;
   let calls = 0;
-  await assert.rejects(synthesizeLongSpeech(text, { ...config, voiceType: config.ttsVoiceType, signal: controller.signal, fetch: async () => {
-    calls++; controller.abort(); return Response.json({ Response: { Audio: 'base64' } });
-  } }));
-  assert.equal(calls, 1);
+  globalThis.fetch = async () => { calls++; throw new Error('TTS must not call the provider'); };
+  try {
+    const response = removedTts();
+    assert.equal(response.status, 410);
+    assert.match((await response.json()).error, /disabled/);
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('Tencent API errors expose only the error code', async () => {
-  await assert.rejects(callTencent({}, { ...config, service: 'tts', action: 'TextToVoice', version: '2019-08-23', fetch: async () => Response.json({ Response: { Error: { Code: 'AuthFailure', Message: 'private details' } } }) }), error => error instanceof Error && !error.message.includes('private details'));
+  await assert.rejects(callTencent({}, { ...config, service: 'trtc', action: 'StopAITranscription', version: '2019-07-22', fetch: async () => Response.json({ Response: { Error: { Code: 'AuthFailure', Message: 'private details' } } }) }), error => error instanceof Error && !error.message.includes('private details'));
 });
 
 test('TRTC secret is never substituted for the independent Cloud API secret', () => {

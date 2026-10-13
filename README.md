@@ -50,10 +50,10 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Editable savings goal name and target shared by the dashboard and chat, with validated amounts and live progress.
 - Notification summaries in chat use the same notification records as the bell, without opening it or marking items read.
 - Separate approval and receipt screens for agent-requested transfers and card changes, with cancellation, expiry, and one-time execution.
-- Tencent TRTC streaming transcription on web, Android, and iOS. Dictation becomes an editable draft; live conversation sends completed utterances to the assistant and plays Tencent speech replies.
+- Tencent TRTC streaming transcription on web, Android, and iOS. Dictation becomes an editable draft; live voice input sends completed utterances to the assistant and displays text replies.
 - Notification, account detail, help, and preferences dialogs with sample information.
 
-Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, sample card status, savings goal, and notification records to NanoGPT when model interpretation is needed. Common explicit navigation and notification-summary commands are resolved by the app server without a provider call. Transfers and card changes require model drafting and review. Voice audio streams to Tencent TRTC for transcription, and assistant replies go to Tencent Cloud TTS for playback. Completed live-voice transcripts pass through the same NanoGPT banking assistant. Chat history persists across pages within the current app session; **Start a new chat** clears it. Savings goal edits last for the app session and do not move money; the saved amount is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
+Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, sample card status, savings goal, and notification records to NanoGPT when model interpretation is needed. Common explicit navigation and notification-summary commands are resolved by the app server without a provider call. Transfers and card changes require model drafting and review. Voice audio streams to Tencent TRTC for transcription; assistant replies appear as text. Completed live-voice transcripts pass through the same NanoGPT banking assistant. Chat history persists across pages within the current app session; **Start a new chat** clears it. Savings goal edits last for the app session and do not move money; the saved amount is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
 
 ## Agent actions and approval
 
@@ -105,11 +105,11 @@ Each user message can contain up to 2,000 characters. The app sends up to 19 rec
 
 ### Tencent voice: web, Android, and iOS
 
-In **Ask digi**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. The headset starts a hands-free conversation: each completed sentence is sent automatically, the microphone pauses while the assistant thinks and speaks, then listening resumes. Stop remains available during connection, thinking, and playback. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice.
+In **Ask digi**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. The live voice control sends each completed sentence automatically and shows the assistant's reply as text. The microphone pauses while the assistant thinks, then listening resumes. Stop remains available during connection and thinking. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice. Spoken replies are currently disabled.
 
 Audio is published to a randomly named TRTC room. The server creates short-lived UserSig credentials and starts a targeted `StartAITranscription` task. Captions arrive through TRTC custom messages. A separate bot identity subscribes only to that session's user. Stop closes the room and calls `StopAITranscription`; Tencent's 60-second room-idle timeout also cleans up if the network disappears.
 
-Live conversation combines TRTC transcription, the existing validated banking chat endpoint, and Tencent Cloud `TextToVoice`. It does not use Tencent's hosted `StartAIConversation` LLM bot. This keeps account context, action validation, and separate human approval in the existing app flow. Voice cannot approve transfers or card changes. Replies are read using sequential audio chunks. This is turn-based voice; use stop to interrupt playback.
+Live voice input combines TRTC transcription with the existing validated banking chat endpoint and text replies. It does not use Tencent's hosted `StartAIConversation` LLM bot. This keeps account context, action validation, and separate human approval in the existing app flow. Voice cannot approve transfers or card changes. No TTS activation is required, and the app makes no speech-synthesis requests.
 
 #### Credentials
 
@@ -123,9 +123,8 @@ Edit `.env.local` in this directory (not `local.env`). Keep the existing NanoGPT
 | `TENCENT_CLOUD_SECRET_KEY` | SecretKey from that exact Cloud API key pair, not the TRTC application key |
 | `TENCENT_REGION` | API region; default `ap-singapore` |
 | `TENCENT_STT_LANGUAGE` | Transcription language; default `en` |
-| `TENCENT_TTS_VOICE_TYPE` | Default `1050` (WeJack, English); `1051` is WeRose, English |
 
-The Cloud API credentials must have access to the account's TRTC app and TTS service. Enable TRTC speech-to-text and Tencent Cloud Text To Speech with available quota. `UnsupportedOperation.ServerNotOpen` from TTS means the service needs activation in the [Tencent TTS console](https://console.tencentcloud.com/tts), including accepting its service agreement. `AuthFailure.SignatureFailure` means Tencent rejected the Cloud API request signature: verify the matching Cloud SecretId/SecretKey pair. The TRTC SDKSecretKey and Cloud SecretKey are different credentials. Never use an `EXPO_PUBLIC_` prefix for secrets.
+The Cloud API credentials must have access to the account's TRTC app. Enable TRTC speech-to-text with available quota. `AuthFailure.SignatureFailure` means Tencent rejected the Cloud API request signature: verify the matching Cloud SecretId/SecretKey pair. The TRTC SDKSecretKey and Cloud SecretKey are different credentials. Never use an `EXPO_PUBLIC_` prefix for secrets.
 
 Restart Expo after changing credentials. To check service access without recording microphone audio:
 
@@ -133,15 +132,15 @@ Restart Expo after changing credentials. To check service access without recordi
 node --env-file=.env.local --import tsx scripts/check-tencent-voice.ts
 ```
 
-This generates a short test speech clip and starts/stops an empty transcription task, using Tencent quota. It prints only success or sanitized error codes. It does not validate microphone capture or device playback.
+This starts/stops an empty transcription task, using Tencent quota. It prints only success or sanitized error codes. It does not validate microphone capture.
 
 #### Native builds and deployment
 
-TRTC uses `trtc-sdk-v5` on web and `trtc-react-native` on Android/iOS. The native package is autolinked; the Expo Audio configuration supplies microphone permissions. **Expo Go and old APKs do not contain the new native module.** Rebuild and reinstall Android/iOS using the project's development or release build process. Test on real devices, including permission denial, backgrounding, speaker playback, and stopping during a reply. iOS compilation requires macOS/Xcode or an EAS build.
+TRTC uses `trtc-sdk-v5` on web and `trtc-react-native` on Android/iOS. The native package is autolinked; the Expo Audio configuration supplies microphone permissions. **Expo Go and old APKs do not contain the new native module.** Rebuild and reinstall Android/iOS using the project's development or release build process. Test on real devices, including permission denial, backgrounding, and stopping during a reply. iOS compilation requires macOS/Xcode or an EAS build.
 
 Native apps use the deployed Expo Router origin configured in `app.json`. Deploy the updated API routes and set every Tencent server variable in the EAS production environment before testing an installed app. Local `.env.local` is not uploaded. Web microphone access requires HTTPS or localhost.
 
-The old upload-based `/api/transcribe` and ASR-signature `/api/trtc-sig` endpoints return an upgrade message; refresh old web clients and rebuild old native clients. Voice creation and TTS have per-process demo request limits, exact browser-origin checks, bounded input, and no-store responses. Production use also needs authenticated users and shared quotas.
+The old upload-based `/api/transcribe` and ASR-signature `/api/trtc-sig` endpoints return an upgrade message; refresh old web clients and rebuild old native clients. Voice creation has per-process demo request limits, exact browser-origin checks, bounded input, and no-store responses. Production use also needs authenticated users and shared quotas.
 
 References: [TRTC transcription](https://trtc.io/document/64967?lang=en), [caption format](https://trtc.io/ko/document/66148), [UserSig](https://trtc.io/document/35166), [native integration](https://trtc.io/document/69307?menulabel=core+sdk&platform=react+native&product=rtcengine).
 

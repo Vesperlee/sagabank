@@ -6,7 +6,7 @@ import { createChatHandler as configureChatHandler } from '../src/server/chat';
 const testKey = 'test-only-placeholder-key';
 const endpoint = 'http://localhost:8081/api/chat';
 const validInput = { messages: [{ role: 'user', content: 'What is my demo balance?' }], balanceCents: 123456 };
-const expectedTools = ['open_page', 'prepare_transfer', 'prepare_card_change', 'update_savings_goal', 'summarize_notifications'];
+const expectedTools = ['open_page', 'prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change', 'update_savings_goal', 'summarize_notifications'];
 const savingsGoal = { name: 'Holiday', savedCents: 360000, targetCents: 500000 };
 const notifications = [
   { id: 'salary', title: 'Salary received', body: 'Your September salary has arrived.', read: false },

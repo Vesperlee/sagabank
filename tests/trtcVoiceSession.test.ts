@@ -19,16 +19,15 @@ function fixture(overrides: Partial<VoiceSessionOptions> = {}) {
       close: async () => { calls.push('close'); },
     },
     request: async (path, body) => {
+      assert.equal(path, '/api/trtc-session', 'voice must only request transcription sessions');
       const action = (body as { action?: string }).action;
       calls.push(action ?? path);
       if (action === 'credentials') return { token: 'credentials', userSig: 'sig', userId: 'user', botId: 'bot', roomId: 'room', sdkAppId: 1 };
       if (action === 'start') return { token: 'task' };
-      if (path === '/api/tts') return { audio: ['audio'] };
       return { stopped: true };
     },
-    play: async () => { calls.push('play'); },
     onState: state => states.push(state),
-    onTurn: async text => { turns.push(text); return 'Your balance is SGD 80,000.'; },
+    onTurn: async text => { calls.push('chat'); turns.push(text); return 'Your balance is SGD 80,000.'; },
     onDraft: text => drafts.push(text),
     ...overrides,
   });
@@ -57,7 +56,7 @@ test('dictation stays editable and never invokes the assistant', async () => {
   assert.ok(f.calls.includes('stop'));
 });
 
-test('live turns mute before calling chat, deduplicate finals and resume after playback', async () => {
+test('live turns mute before chat, deduplicate finals and resume after text replies without TTS', async () => {
   const f = fixture();
   await f.session.start();
   f.caption('What is', false);
@@ -67,7 +66,12 @@ test('live turns mute before calling chat, deduplicate finals and resume after p
   await tick();
   assert.deepEqual(f.turns, ['What is my balance?']);
   assert.equal(f.states.at(-1)?.phase, 'listening');
-  assert.ok(f.calls.indexOf('mute:true') < f.calls.indexOf('play'));
+  assert.ok(f.calls.indexOf('mute:true') < f.calls.indexOf('chat'));
+  assert.ok(f.calls.indexOf('chat') < f.calls.lastIndexOf('mute:false'));
+  f.caption('Open my cards', true, '2');
+  await tick();
+  assert.deepEqual(f.turns, ['What is my balance?', 'Open my cards']);
+  assert.equal(f.states.at(-1)?.phase, 'listening');
   await f.session.stop();
 });
 
@@ -79,7 +83,7 @@ test('stopping while the assistant is pending aborts the turn and ignores late r
   await f.session.stop();
   assert.equal(signal?.aborted, true);
   reply.resolve('Late response'); await tick();
-  assert.ok(!f.calls.includes('/api/tts'));
+  assert.equal(f.calls.filter(call => call === 'mute:false').length, 1, 'cancelled turn cannot restart listening');
   assert.equal(f.states.at(-1)?.phase, 'idle');
 });
 
@@ -117,10 +121,10 @@ test('closing chat while a draft is finishing revokes the pending draft', async 
   assert.deepEqual(f.drafts, []);
 });
 
-test('failed playback ends voice and remains restartable', async () => {
-  const f = fixture({ play: async () => { throw new Error('Playback blocked'); } });
+test('failed chat ends the voice session cleanly', async () => {
+  const f = fixture({ onTurn: async () => { throw new Error('Chat unavailable'); } });
   await f.session.start(); f.caption('Hello'); await tick(); await tick();
   assert.equal(f.states.at(-1)?.phase, 'idle');
-  assert.equal(f.states.at(-1)?.error, 'Playback blocked');
+  assert.equal(f.states.at(-1)?.error, 'Chat unavailable');
   await f.session.stop();
 });

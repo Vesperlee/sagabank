@@ -26,6 +26,5 @@ export function getTencentConfig() {
   return {
     sdkAppId, secretKey, cloudSecretKey, secretId,
     region: process.env.TENCENT_REGION?.trim() || 'ap-singapore',
-    ttsVoiceType: process.env.TENCENT_TTS_VOICE_TYPE?.trim() || '1050',
   };
 }

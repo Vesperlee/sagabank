@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 
 type ApiOptions = {
-  service: 'trtc' | 'tts'; action: string; version: string;
+  service: 'trtc'; action: string; version: string;
   secretId: string; secretKey: string; region: string;
   fetch?: typeof fetch; signal?: AbortSignal;
 };

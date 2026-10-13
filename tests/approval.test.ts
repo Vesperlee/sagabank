@@ -20,8 +20,8 @@ function fixture() {
     // Stands in for the ledger (BankContext.commitWithReceipt).
     commit: async (action) => {
       mutations++;
-      if (action.type === 'prepare_transfer') balance -= action.transfer.amountCents;
-      else frozen = action.frozen;
+      if (action.type === 'prepare_transfer' || action.type === 'prepare_recurring_transfer') balance -= action.transfer.amountCents;
+      else if (action.type === 'prepare_card_change') frozen = action.frozen;
       return true;
     },
   });
@@ -85,6 +85,24 @@ test('rejecting, dismissing via rejection, and expiration prevent execution', as
   assert.equal((await demo.controller.approve(expired.id, RECEIPT)).status, 'failed');
   assert.equal(demo.balance, 50000);
   assert.equal(demo.mutations, 0);
+});
+
+test('recurring approval commits a transfer once without changing card status', async () => {
+  const demo = fixture();
+  const date = new Date();
+  date.setDate(date.getDate() + 7);
+  const pending = demo.controller.propose({
+    type: 'prepare_recurring_transfer',
+    transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 10000, note: 'Lunch', recurrence: 'monthly', nextDate: date.toISOString().slice(0, 10) },
+  });
+  assert.ok(pending);
+  assert.equal(demo.balance, 50000);
+  assert.equal((await demo.controller.approve(pending.id, RECEIPT)).status, 'completed');
+  assert.equal(demo.balance, 40000);
+  assert.equal(demo.frozen, false);
+  assert.equal(demo.mutations, 1);
+  assert.equal((await demo.controller.approve(pending.id, RECEIPT)).status, 'failed');
+  assert.equal(demo.mutations, 1);
 });
 
 test('superseded and forged IDs cannot consume the current request or replace its status', async () => {
