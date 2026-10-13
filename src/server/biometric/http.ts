@@ -11,33 +11,77 @@
  *
  * Environment:
  *   DEMO_MOCK_BIOMETRIC=true   accept the browser demo's software key (default: false)
- *   BIOMETRIC_KEYSTORE_PATH    JSON file for enrolled public keys (default .data/biometric-device-keys.json)
- *   BIOMETRIC_AUDIT_PATH       JSONL audit file (default .data/biometric-audit.jsonl)
+ *   UPSTASH_REDIS_REST_URL +
+ *   UPSTASH_REDIS_REST_TOKEN   both set -> Upstash Redis stores (required on EAS Hosting)
+ *   BIOMETRIC_STORE            optional: 'redis' (require Redis; refuse if missing)
+ *                              or 'local' (force local stores).  Default: auto.
+ *   BIOMETRIC_KEYSTORE_PATH    local only: JSON file for public keys (default .data/biometric-device-keys.json)
+ *   BIOMETRIC_AUDIT_PATH       local only: JSONL audit file (default .data/biometric-audit.jsonl)
  */
-import { ConsoleFileAuditLog } from './audit';
+import { ConsoleFileAuditLog, type AuditLog } from './audit';
 import { createBiometricGateway, type BiometricGateway, type GatewayFailure } from './gateway';
-import { JsonFileDeviceKeyStore, MemoryEphemeralStore } from './stores';
+import { RedisAuditLog, RedisDeviceKeyStore, RedisEphemeralStore, type RedisLike } from './redisStores';
+import { createUpstashClient } from './upstashClient';
+import {
+  JsonFileDeviceKeyStore, MemoryEphemeralStore, StoreUnavailableError,
+  type DeviceKeyStore, type EphemeralStore,
+} from './stores';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
 export const isMockBiometricEnabled = () => process.env.DEMO_MOCK_BIOMETRIC === 'true';
 
+export type StoreKind = 'redis' | 'local' | 'unavailable';
+type Stores = { kind: StoreKind; keys: DeviceKeyStore; ephemeral: EphemeralStore; audit: AuditLog };
+
+/** Every call fails: used when the configuration says Redis but it is not usable. */
+const unavailable = () => { throw new StoreUnavailableError('Biometric store is not configured.'); };
+const UNAVAILABLE_STORES: Omit<Stores, 'kind'> = {
+  keys: { get: async () => unavailable(), put: async () => unavailable() },
+  ephemeral: {
+    putChallenge: async () => unavailable(), takeChallenge: async () => unavailable(),
+    putReceipt: async () => unavailable(), takeReceipt: async () => unavailable(), invalidateDevice: async () => unavailable(),
+  },
+  audit: { record: () => unavailable() },
+};
+
+/**
+ * Pick the stores from the environment.  Never silently falls back to local
+ * stores when Redis was asked for: a half-set or forced-but-missing Redis
+ * config makes every biometric request fail closed instead.
+ */
+export function selectStores(env: Record<string, string | undefined> = process.env, makeRedis?: (url: string, token: string) => RedisLike): Stores {
+  const url = env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const mode = env.BIOMETRIC_STORE?.trim().toLowerCase();
+  const local = (): Stores => ({
+    kind: 'local',
+    keys: new JsonFileDeviceKeyStore(env.BIOMETRIC_KEYSTORE_PATH || '.data/biometric-device-keys.json'),
+    ephemeral: new MemoryEphemeralStore(),
+    audit: new ConsoleFileAuditLog(env.BIOMETRIC_AUDIT_PATH || '.data/biometric-audit.jsonl'),
+  });
+  if (mode === 'local') return local();
+  if (url && token) {
+    const redis = (makeRedis ?? createUpstashClient)(url, token);
+    return { kind: 'redis', keys: new RedisDeviceKeyStore(redis), ephemeral: new RedisEphemeralStore(redis), audit: new RedisAuditLog(redis) };
+  }
+  if (mode === 'redis' || url || token) return { kind: 'unavailable', ...UNAVAILABLE_STORES };
+  return local();
+}
+
 // Each API route is bundled separately; keep ONE gateway (and so one challenge
 // and receipt store) per server process by hanging it off globalThis.
-const holder = globalThis as typeof globalThis & { __digibankBiometricGateway?: { gateway: BiometricGateway; mock: boolean } };
+const holder = globalThis as typeof globalThis & { __digibankBiometricGateway?: { gateway: BiometricGateway; mock: boolean; store: StoreKind } };
 
 /** Process-wide gateway built from env.  Rebuilt if DEMO_MOCK_BIOMETRIC changes. */
 export function defaultGateway(): BiometricGateway {
   const mock = isMockBiometricEnabled();
   if (!holder.__digibankBiometricGateway || holder.__digibankBiometricGateway.mock !== mock) {
-    const gateway = createBiometricGateway({
-      keys: new JsonFileDeviceKeyStore(process.env.BIOMETRIC_KEYSTORE_PATH || '.data/biometric-device-keys.json'),
-      ephemeral: new MemoryEphemeralStore(),
-      audit: new ConsoleFileAuditLog(process.env.BIOMETRIC_AUDIT_PATH || '.data/biometric-audit.jsonl'),
-      allowMock: mock,
-      allowSimulated: false,
-    });
-    holder.__digibankBiometricGateway = { gateway, mock };
+    const { kind, keys, ephemeral, audit } = selectStores();
+    // Store TYPE only: never the URL or token.
+    console.info(JSON.stringify({ level: 'info', event: 'biometric_store_selected', store: kind, mockBiometric: mock }));
+    const gateway = createBiometricGateway({ keys, ephemeral, audit, allowMock: mock, allowSimulated: false });
+    holder.__digibankBiometricGateway = { gateway, mock, store: kind };
   }
   return holder.__digibankBiometricGateway.gateway;
 }
@@ -47,6 +91,7 @@ function json(body: unknown, status = 200) {
 }
 
 function statusFor(reason: GatewayFailure) {
+  if (reason === 'store_unavailable') return 503;
   if (reason === 'internal_error') return 500;
   if (reason === 'invalid_request' || reason === 'invalid_draft' || reason === 'invalid_public_key') return 400;
   return 403;

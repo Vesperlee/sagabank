@@ -7,13 +7,19 @@
  *                   Default: JSON file, so a server restart does not force
  *                   the phone to re-enroll.  Holds no biometric data and no
  *                   private keys: a device only ever sends its public key.
- *  EphemeralStore   challenges and receipts.  In memory: they live at most
- *                   two minutes and must be single-use.
+ *  EphemeralStore   challenges and receipts: short-lived and single-use.
+ *                   take*() must be ATOMIC: two concurrent calls for the same
+ *                   id can never both get the record.
  *
- * Deployment note: EAS Hosting runs API routes as serverless functions.
- * There the JSON file is not writable and in-memory state is per instance;
- * a challenge issued on one instance and executed on another fails closed.
- * Use a shared database/KV implementation of these interfaces for that.
+ * Implementations:
+ *   local  (this file)     JSON file + memory, for one server on one machine.
+ *   redis  (redisStores.ts) Upstash Redis over HTTPS, for EAS Hosting, where
+ *                           API routes run on Cloudflare Workers and neither
+ *                           memory nor node:fs is durable or shared.
+ * Selection happens in http.ts.
+ *
+ * Every store method is async and may throw StoreUnavailableError; the
+ * gateway turns that into a rejected request (fail closed).
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -31,6 +37,14 @@ export type DeviceKeyRecord = {
   enrolledAt: number;
   revokedAt: number | null;
 };
+
+/** The backing store could not be reached, timed out or errored.  Always a rejection. */
+export class StoreUnavailableError extends Error {
+  constructor(message = 'Biometric store unavailable.') {
+    super(message);
+    this.name = 'StoreUnavailableError';
+  }
+}
 
 export interface DeviceKeyStore {
   get(userId: string, deviceId: string): Promise<DeviceKeyRecord | null>;
@@ -59,14 +73,24 @@ export type ReceiptRecord = {
 };
 
 export interface EphemeralStore {
-  putChallenge(record: ChallengeRecord): void;
-  /** Returns the record and marks it used in one step (single-use), or null. */
-  takeChallenge(challengeId: string): ChallengeRecord | null;
-  putReceipt(record: ReceiptRecord): void;
-  /** Returns the record and marks it redeemed in one step (single-use), or null. */
-  takeReceipt(receiptId: string): ReceiptRecord | null;
-  /** Drop outstanding challenges for a device (re-enrollment / revocation). */
-  invalidateDevice(userId: string, deviceId: string): void;
+  /** Store a challenge until record.expiresAt. */
+  putChallenge(record: ChallengeRecord): Promise<void>;
+  /**
+   * Atomically consume a challenge.  Returns the stored record (used:false)
+   * the first time; a record with used:true if it was consumed before and the
+   * store still remembers that; or null if unknown or expired.
+   */
+  takeChallenge(challengeId: string): Promise<ChallengeRecord | null>;
+  /** Store a receipt until record.expiresAt. */
+  putReceipt(record: ReceiptRecord): Promise<void>;
+  /** Atomically consume a receipt (same contract as takeChallenge). */
+  takeReceipt(receiptId: string): Promise<ReceiptRecord | null>;
+  /**
+   * Drop outstanding challenges for a device (re-enrollment / revocation).
+   * Stores that cannot enumerate may no-op: the gateway also rejects any
+   * challenge whose keyVersion no longer matches, or whose device is revoked.
+   */
+  invalidateDevice(userId: string, deviceId: string): Promise<void>;
 }
 
 const keyOf = (userId: string, deviceId: string) => `${userId}\u0000${deviceId}`;
@@ -133,9 +157,10 @@ export class MemoryEphemeralStore implements EphemeralStore {
     for (const [id, r] of this.receipts) if (r.expiresAt + 10 * 60_000 < t) this.receipts.delete(id);
   }
 
-  putChallenge(record: ChallengeRecord) { this.sweep(); this.challenges.set(record.challengeId, { ...record }); }
+  async putChallenge(record: ChallengeRecord) { this.sweep(); this.challenges.set(record.challengeId, { ...record }); }
 
-  takeChallenge(challengeId: string) {
+  // JS runs one call at a time per process, so read-and-mark here is atomic.
+  async takeChallenge(challengeId: string) {
     const c = this.challenges.get(challengeId);
     if (!c) return null;
     const snapshot = { ...c };
@@ -143,9 +168,9 @@ export class MemoryEphemeralStore implements EphemeralStore {
     return snapshot;
   }
 
-  putReceipt(record: ReceiptRecord) { this.sweep(); this.receipts.set(record.receiptId, { ...record }); }
+  async putReceipt(record: ReceiptRecord) { this.sweep(); this.receipts.set(record.receiptId, { ...record }); }
 
-  takeReceipt(receiptId: string) {
+  async takeReceipt(receiptId: string) {
     const r = this.receipts.get(receiptId);
     if (!r) return null;
     const snapshot = { ...r };
@@ -153,7 +178,7 @@ export class MemoryEphemeralStore implements EphemeralStore {
     return snapshot;
   }
 
-  invalidateDevice(userId: string, deviceId: string) {
+  async invalidateDevice(userId: string, deviceId: string) {
     for (const c of this.challenges.values()) if (c.userId === userId && c.deviceId === deviceId) c.used = true;
   }
 }

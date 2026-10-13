@@ -60,6 +60,9 @@ export function describeGatewayFailure(reason: string): string {
     receipt_expired: 'The approval receipt expired.',
     receipt_already_used: 'The approval receipt was already used.',
     network_error: 'The bank server could not be reached.',
+    store_unavailable: 'The bank\'s security service is temporarily unavailable. Please try again shortly.',
+    unknown_challenge: 'This verification expired or is no longer valid.',
+    unknown_receipt: 'The approval receipt expired or is no longer valid.',
   };
   return `${map[reason] ?? 'Verification failed.'} Nothing was changed.`;
 }

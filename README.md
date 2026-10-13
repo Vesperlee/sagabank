@@ -85,9 +85,11 @@ Environment (see `.env.example`):
 | `DEMO_MOCK_BIOMETRIC` | `false` | `true` lets the browser demo sign with a software key. The approval screen then shows a **MOCK** label. With `false` and no hardware signer, critical actions are refused. |
 | `BIOMETRIC_KEYSTORE_PATH` | `.data/biometric-device-keys.json` | Enrolled public keys (JSON file, survives restarts). |
 | `BIOMETRIC_AUDIT_PATH` | `.data/biometric-audit.jsonl` | Audit log: time, user, device, draft hash, result, failure reason. No signatures, keys or account numbers. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | unset | Upstash Redis for keys, challenges, receipts and audit. Set both in `.env.local` and in EAS **production** (Sensitive). Never commit them. |
+| `BIOMETRIC_STORE` | auto | `redis` = require Redis (recommended on EAS production), `local` = force the local stores. |
 | `EXPO_PUBLIC_API_BASE_URL` | empty (same origin) | Backend URL for the app. Required for the Android APK. |
 
-Challenges and receipts are in memory, and enrolled keys are in a local file. That works for `npx expo start` or `expo serve` on one machine. On EAS Hosting (serverless) the file is not writable and memory is per instance, so enrollment fails closed there until the stores (`src/server/biometric/stores.ts`) are backed by a shared database or KV.
+**Storage.** With `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` both set, the gateway uses Upstash Redis (`src/server/biometric/redisStores.ts`). This is required on EAS Hosting, where API routes run on Cloudflare Workers and memory and files are neither durable nor shared. All keys are under `dcta:`. Device keys have no expiry, challenges expire after 2 minutes and receipts after 60 s (Redis TTL), and both are consumed with an atomic `GETDEL`. The audit log is a list capped at the latest 1000 entries. Every Redis call has a 3 s timeout, and any Redis error rejects the request with HTTP 503 (`store_unavailable`). It never falls back to approving. Without the two variables, the local stores are used (JSON file + memory), which only suit one server on one machine. If only one variable is set, or `BIOMETRIC_STORE=redis` is set without them, every biometric request fails closed instead of silently using memory. The server logs which store is active, never the URL or token. To check the real database: `npx.cmd tsx scripts/smoke-upstash.mts` (uses and then deletes its own `dcta:smoke:*` keys).
 
 ## Configure AI chat
 

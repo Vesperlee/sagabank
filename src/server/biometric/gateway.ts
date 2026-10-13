@@ -30,7 +30,7 @@ import {
   type GatewayDraft, type GatewayReceipt, type RedeemRequest, type RedeemResponse, type SignatureAlgorithm, type SignerKind,
 } from '../../lib/biometric/protocol';
 import type { AuditLog } from './audit';
-import type { DeviceKeyStore, EphemeralStore } from './stores';
+import { StoreUnavailableError, type DeviceKeyStore, type EphemeralStore } from './stores';
 
 export type GatewayFailure =
   | 'invalid_request' | 'invalid_draft' | 'invalid_public_key' | 'signer_kind_not_allowed'
@@ -38,6 +38,7 @@ export type GatewayFailure =
   | 'unknown_challenge' | 'challenge_already_used' | 'challenge_expired' | 'challenge_device_mismatch'
   | 'draft_mismatch' | 'signature_invalid'
   | 'unknown_receipt' | 'receipt_already_used' | 'receipt_expired' | 'receipt_device_mismatch'
+  | 'store_unavailable'
   | 'internal_error';
 
 export type GatewayOptions = {
@@ -102,14 +103,22 @@ export function createBiometricGateway(options: GatewayOptions) {
   const challengeTtl = options.challengeTtlMs ?? CHALLENGE_TTL_MS;
   const receiptTtl = options.receiptTtlMs ?? RECEIPT_TTL_MS;
 
+  /** Failure-path audit: best effort (the request is already being rejected). */
+  const auditFailure = async (entry: Parameters<AuditLog['record']>[0]) => {
+    try { await audit.record(entry); } catch { /* store down: still rejecting */ }
+  };
+  /** Success-path audit: must be written, or the request is rejected. */
+  const auditSuccess = (entry: Parameters<AuditLog['record']>[0]) => audit.record(entry);
+  const errorReason = (err: unknown): GatewayFailure => err instanceof StoreUnavailableError ? 'store_unavailable' : 'internal_error';
+
   const kindAllowed = (kind: SignerKind) =>
     kind === 'keystore' || (kind === 'mock' && !!options.allowMock) || (kind === 'simulated' && !!options.allowSimulated);
 
   async function enroll(req: EnrollRequest): Promise<Result<{ keyVersion: number }>> {
     const userId = isIdentifier(req?.userId) ? req.userId : 'invalid';
     const deviceId = isIdentifier(req?.deviceId) ? req.deviceId : 'invalid';
-    const fail = (reason: GatewayFailure): Result<never> => {
-      audit.record({ event: 'enroll', userId, deviceId, draftHash: null, result: 'failure', failureReason: reason });
+    const fail = async (reason: GatewayFailure): Promise<Result<never>> => {
+      await auditFailure({ event: 'enroll', userId, deviceId, draftHash: null, result: 'failure', failureReason: reason });
       return { ok: false, reason };
     };
     if (userId === 'invalid' || deviceId === 'invalid' || typeof req.publicKey !== 'string'
@@ -120,15 +129,15 @@ export function createBiometricGateway(options: GatewayOptions) {
       // Demo note: a real bank must authenticate the user before (re-)enrolling a device.
       const existing = await keys.get(userId, deviceId);
       const keyVersion = (existing?.keyVersion ?? 0) + 1;
-      ephemeral.invalidateDevice(userId, deviceId);
+      await ephemeral.invalidateDevice(userId, deviceId);
       await keys.put({
         userId, deviceId, algorithm: req.algorithm, publicKey: req.publicKey.replace(/\s+/g, ''),
         signerKind: req.signerKind, keyVersion, enrolledAt: now(), revokedAt: null,
       });
-      audit.record({ event: 'enroll', userId, deviceId, draftHash: null, result: 'success', failureReason: existing ? `re-enrolled (key v${keyVersion})` : null });
+      await auditSuccess({ event: 'enroll', userId, deviceId, draftHash: null, result: 'success', failureReason: existing ? `re-enrolled (key v${keyVersion})` : null });
       return { ok: true, keyVersion };
-    } catch {
-      return fail('internal_error');
+    } catch (err) {
+      return fail(errorReason(err));
     }
   }
 
@@ -138,15 +147,15 @@ export function createBiometricGateway(options: GatewayOptions) {
     try {
       const existing = await keys.get(userId, deviceId);
       if (!existing) {
-        audit.record({ event: 'revoke', userId, deviceId, draftHash: null, result: 'failure', failureReason: 'device_not_enrolled' });
+        await auditFailure({ event: 'revoke', userId, deviceId, draftHash: null, result: 'failure', failureReason: 'device_not_enrolled' });
         return { ok: false, reason: 'device_not_enrolled' };
       }
-      ephemeral.invalidateDevice(userId, deviceId);
+      await ephemeral.invalidateDevice(userId, deviceId);
       await keys.put({ ...existing, revokedAt: now() });
-      audit.record({ event: 'revoke', userId, deviceId, draftHash: null, result: 'success', failureReason: null });
+      await auditSuccess({ event: 'revoke', userId, deviceId, draftHash: null, result: 'success', failureReason: null });
       return { ok: true };
-    } catch {
-      return { ok: false, reason: 'internal_error' };
+    } catch (err) {
+      return { ok: false, reason: errorReason(err) };
     }
   }
 
@@ -164,8 +173,8 @@ export function createBiometricGateway(options: GatewayOptions) {
   async function issueChallenge(req: { userId: string; deviceId: string; draft: unknown }): Promise<Result<ChallengeResponse>> {
     const userId = isIdentifier(req?.userId) ? req.userId : 'invalid';
     const deviceId = isIdentifier(req?.deviceId) ? req.deviceId : 'invalid';
-    const fail = (reason: GatewayFailure, hash: string | null = null): Result<never> => {
-      audit.record({ event: 'challenge', userId, deviceId, draftHash: hash, result: 'failure', failureReason: reason });
+    const fail = async (reason: GatewayFailure, hash: string | null = null): Promise<Result<never>> => {
+      await auditFailure({ event: 'challenge', userId, deviceId, draftHash: hash, result: 'failure', failureReason: reason });
       return { ok: false, reason };
     };
     if (userId === 'invalid' || deviceId === 'invalid') return fail('invalid_request');
@@ -178,11 +187,11 @@ export function createBiometricGateway(options: GatewayOptions) {
       const expiresAt = now() + challengeTtl;
       const challenge = computeChallenge({ userId, deviceId, draft: req.draft, nonce, expiresAt });
       const challengeId = `ch_${base64url(randomBytes(18))}`;
-      ephemeral.putChallenge({ challengeId, challenge, userId, deviceId, keyVersion: active.record.keyVersion, draftHash: hash, nonce, expiresAt, used: false });
-      audit.record({ event: 'challenge', userId, deviceId, draftHash: hash, result: 'success', failureReason: null });
+      await ephemeral.putChallenge({ challengeId, challenge, userId, deviceId, keyVersion: active.record.keyVersion, draftHash: hash, nonce, expiresAt, used: false });
+      await auditSuccess({ event: 'challenge', userId, deviceId, draftHash: hash, result: 'success', failureReason: null });
       return { ok: true, challengeId, challenge, expiresAt, draftHash: hash };
-    } catch {
-      return fail('internal_error', hash);
+    } catch (err) {
+      return fail(errorReason(err), hash);
     }
   }
 
@@ -190,16 +199,16 @@ export function createBiometricGateway(options: GatewayOptions) {
     const userId = isIdentifier(req?.userId) ? req.userId : 'invalid';
     const deviceId = isIdentifier(req?.deviceId) ? req.deviceId : 'invalid';
     let auditHash: string | null = null;
-    const fail = (reason: GatewayFailure): ExecuteResponse => {
-      audit.record({ event: 'execute', userId, deviceId, draftHash: auditHash, result: 'failure', failureReason: reason });
+    const fail = async (reason: GatewayFailure): Promise<ExecuteResponse> => {
+      await auditFailure({ event: 'execute', userId, deviceId, draftHash: auditHash, result: 'failure', failureReason: reason });
       return { ok: false, reason };
     };
     try {
       if (typeof req?.challengeId !== 'string' || typeof req.signature !== 'string') return fail('invalid_request');
       // Consumed here, before any other check: a challenge gets exactly one attempt.
-      const challenge = ephemeral.takeChallenge(req.challengeId);
+      const challenge = await ephemeral.takeChallenge(req.challengeId);
       if (!challenge) return fail('unknown_challenge');
-      auditHash = challenge.draftHash;
+      auditHash = challenge.draftHash || null;
       if (challenge.used) return fail('challenge_already_used');
       if (challenge.userId !== userId || challenge.deviceId !== deviceId) return fail('challenge_device_mismatch');
       if (now() >= challenge.expiresAt) return fail('challenge_expired');
@@ -221,11 +230,11 @@ export function createBiometricGateway(options: GatewayOptions) {
         issuedAt,
         expiresAt: issuedAt + receiptTtl,
       };
-      ephemeral.putReceipt({ receiptId: receipt.receiptId, userId, deviceId, draftHash: receipt.draftHash, expiresAt: receipt.expiresAt, redeemed: false });
-      audit.record({ event: 'execute', userId, deviceId, draftHash: auditHash, result: 'success', failureReason: null });
+      await ephemeral.putReceipt({ receiptId: receipt.receiptId, userId, deviceId, draftHash: receipt.draftHash, expiresAt: receipt.expiresAt, redeemed: false });
+      await auditSuccess({ event: 'execute', userId, deviceId, draftHash: auditHash, result: 'success', failureReason: null });
       return { ok: true, receipt };
-    } catch {
-      return fail('internal_error');
+    } catch (err) {
+      return fail(errorReason(err));
     }
   }
 
@@ -233,23 +242,23 @@ export function createBiometricGateway(options: GatewayOptions) {
     const userId = isIdentifier(req?.userId) ? req.userId : 'invalid';
     const deviceId = isIdentifier(req?.deviceId) ? req.deviceId : 'invalid';
     let auditHash: string | null = null;
-    const fail = (reason: GatewayFailure): RedeemResponse => {
-      audit.record({ event: 'redeem', userId, deviceId, draftHash: auditHash, result: 'failure', failureReason: reason });
+    const fail = async (reason: GatewayFailure): Promise<RedeemResponse> => {
+      await auditFailure({ event: 'redeem', userId, deviceId, draftHash: auditHash, result: 'failure', failureReason: reason });
       return { ok: false, reason };
     };
     try {
       if (typeof req?.receiptId !== 'string') return fail('invalid_request');
-      const receipt = ephemeral.takeReceipt(req.receiptId);
+      const receipt = await ephemeral.takeReceipt(req.receiptId);
       if (!receipt) return fail('unknown_receipt');
-      auditHash = receipt.draftHash;
+      auditHash = receipt.draftHash || null;
       if (receipt.redeemed) return fail('receipt_already_used');
       if (receipt.userId !== userId || receipt.deviceId !== deviceId) return fail('receipt_device_mismatch');
       if (now() >= receipt.expiresAt) return fail('receipt_expired');
       if (!isGatewayDraft(req.draft) || draftHash(req.draft) !== receipt.draftHash) return fail('draft_mismatch');
-      audit.record({ event: 'redeem', userId, deviceId, draftHash: auditHash, result: 'success', failureReason: null });
+      await auditSuccess({ event: 'redeem', userId, deviceId, draftHash: auditHash, result: 'success', failureReason: null });
       return { ok: true };
-    } catch {
-      return fail('internal_error');
+    } catch (err) {
+      return fail(errorReason(err));
     }
   }
 
