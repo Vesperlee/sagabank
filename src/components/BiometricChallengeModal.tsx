@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { useBiometric } from '../context/BiometricContext';
-import type { BiometricAuthResult } from '../lib/biometricCrypto';
+import { useBiometric, type BiometricAuthResult } from '../context/BiometricContext';
+import type { GatewayDraft } from '../lib/biometric/protocol';
 
 /**
  * Biometric challenge modal.
@@ -22,6 +22,8 @@ export type BiometricChallengeModalProps = {
   visible: boolean;
   /** Human-readable description of the action being authorised. */
   actionLabel: string;
+  /** The exact draft being authorised; the server binds the challenge to it. */
+  draft: GatewayDraft | null;
   /** Called with the biometric auth result when the cycle completes. */
   onResult: (result: BiometricAuthResult) => void;
   /** Called when the user dismisses the modal (cancel). */
@@ -33,16 +35,16 @@ type Stage = 'scanning' | 'success' | 'failed';
 type StatusStep = { label: string; done: boolean; active: boolean };
 
 const INITIAL_STEPS: StatusStep[] = [
-  { label: 'Challenge generated', done: false, active: false },
-  { label: 'Face ID verification', done: false, active: false },
-  { label: 'Private key derived', done: false, active: false },
-  { label: 'Signature created', done: false, active: false },
-  { label: 'Signature verified', done: false, active: false },
+  { label: 'Challenge issued for this transaction', done: false, active: false },
+  { label: 'Biometric verification', done: false, active: false },
+  { label: 'Challenge signed on this device', done: false, active: false },
+  { label: 'Signature verified by the bank', done: false, active: false },
+  { label: 'Single-use receipt issued', done: false, active: false },
 ];
 
-export default function BiometricChallengeModal({ visible, actionLabel, onResult, onClose }: BiometricChallengeModalProps) {
+export default function BiometricChallengeModal({ visible, actionLabel, draft, onResult, onClose }: BiometricChallengeModalProps) {
   const { height, width } = useWindowDimensions();
-  const { authenticate } = useBiometric();
+  const { authenticate, mode } = useBiometric();
   const [stage, setStage] = useState<Stage>('scanning');
   const [result, setResult] = useState<BiometricAuthResult | null>(null);
   const [statusSteps, setStatusSteps] = useState<StatusStep[]>(INITIAL_STEPS);
@@ -66,7 +68,10 @@ export default function BiometricChallengeModal({ visible, actionLabel, onResult
     // Run the actual biometric authentication.
     // On native this triggers the real Face ID / fingerprint scanner.
     // On web the authenticate function resolves after the user interacts.
-    const authResult = await authenticate(actionLabel);
+    // Fail closed: no draft means nothing to sign.
+    const authResult: BiometricAuthResult = draft
+      ? await authenticate(actionLabel, draft)
+      : { success: false, reason: 'Nothing to verify. Nothing was changed.', receipt: null, mock: false };
 
     steps[1] = { ...steps[1], active: false, done: authResult.success };
     setStatusSteps([...steps]);
@@ -110,7 +115,7 @@ export default function BiometricChallengeModal({ visible, actionLabel, onResult
     setTimeout(() => {
       onResult(authResult);
     }, 1200);
-  }, [authenticate, actionLabel, onResult]);
+  }, [authenticate, actionLabel, draft, onResult]);
 
   // Run the biometric cycle when the modal becomes visible.
   useEffect(() => {
@@ -151,7 +156,14 @@ export default function BiometricChallengeModal({ visible, actionLabel, onResult
                     <Ionicons name={stage === 'failed' ? 'alert-circle-outline' : stage === 'success' ? 'checkmark-circle-outline' : 'scan-outline'} size={24} color={stage === 'failed' ? '#e52032' : stage === 'success' ? '#28886a' : '#e52032'} />
                   </View>
                   <View style={styles.flex}>
-                    <Text style={styles.eyebrow}>BIOMETRIC VERIFICATION</Text>
+                    <View style={styles.eyebrowRow}>
+                      <Text style={styles.eyebrow}>BIOMETRIC VERIFICATION</Text>
+                      {(mode === 'mock' || result?.mock) && (
+                        <View style={styles.mockBadge} accessibilityLabel="Mock biometric: demo software key, not hardware">
+                          <Text style={styles.mockBadgeText}>MOCK</Text>
+                        </View>
+                      )}
+                    </View>
                     <Text style={styles.headerTitle}>
                       {stage === 'success' ? 'Face ID verified' : stage === 'failed' ? 'Verification failed' : 'Verify Face ID'}
                     </Text>
@@ -228,38 +240,22 @@ export default function BiometricChallengeModal({ visible, actionLabel, onResult
                   ))}
                 </View>
 
-                {/* Challenge + signature details (shown when available) */}
-                {result && (result.signature || stage === 'failed') && (
+                {/* Receipt details (no secrets: the receipt only references a draft hash) */}
+                {result?.receipt && (
                   <View style={styles.cryptoDetails}>
-                    {result.challenge.id !== 'ERROR' && result.challenge.id !== 'CONCURRENT' && (
-                      <>
-                        <View style={styles.cryptoRow}>
-                          <Text style={styles.cryptoLabel}>Challenge ID</Text>
-                          <Text style={styles.cryptoValue}>{result.challenge.id}</Text>
-                        </View>
-                        <View style={styles.cryptoRow}>
-                          <Text style={styles.cryptoLabel}>Nonce</Text>
-                          <Text style={styles.cryptoValueMono} numberOfLines={1}>{result.challenge.nonce.slice(0, 24)}…</Text>
-                        </View>
-                        {result.signature && (
-                          <>
-                            <View style={styles.cryptoRow}>
-                              <Text style={styles.cryptoLabel}>Signature</Text>
-                              <Text style={styles.cryptoValueMono} numberOfLines={1}>{result.signature.slice(0, 24)}…</Text>
-                            </View>
-                            <View style={styles.cryptoRow}>
-                              <Text style={styles.cryptoLabel}>Public Key</Text>
-                              <Text style={styles.cryptoValueMono} numberOfLines={1}>{result.publicKey?.slice(0, 24) ?? '—'}…</Text>
-                            </View>
-                          </>
-                        )}
-                      </>
-                    )}
+                    <View style={styles.cryptoRow}>
+                      <Text style={styles.cryptoLabel}>Draft hash</Text>
+                      <Text style={styles.cryptoValueMono} numberOfLines={1}>{result.receipt.draftHash.slice(0, 24)}…</Text>
+                    </View>
+                    <View style={styles.cryptoRow}>
+                      <Text style={styles.cryptoLabel}>Signer</Text>
+                      <Text style={styles.cryptoValue}>{result.receipt.signerKind === 'keystore' ? 'Device hardware key' : 'MOCK software key (demo)'}</Text>
+                    </View>
                   </View>
                 )}
 
                 <Text style={styles.securityNote}>
-                  <Ionicons name="shield-checkmark-outline" size={12} color="#90989d" />  digibank verifies your Face ID before deriving your private key to sign the transfer challenge. No transfer proceeds without a valid signature.
+                  <Ionicons name="shield-checkmark-outline" size={12} color="#90989d" />  Your fingerprint or face unlocks a signing key that never leaves this device. The bank checks the signature against this exact transaction before anything changes.
                 </Text>
               </View>
             </View>
@@ -287,6 +283,9 @@ const styles = StyleSheet.create({
   headerIconError: { backgroundColor: '#fff0f1' },
   flex: { flex: 1 },
   eyebrow: { color: '#8b9499', fontSize: 9, fontWeight: '700', letterSpacing: 1.5, marginBottom: 5 },
+  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mockBadge: { marginBottom: 5, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, backgroundColor: '#fff4d6', borderWidth: 1, borderColor: '#e0b44a' },
+  mockBadgeText: { color: '#8a6100', fontSize: 9, fontWeight: '800', letterSpacing: 1 },
   headerTitle: { color: '#1c2930', fontSize: 18, fontWeight: '700' },
   close: { height: 38, width: 38, borderRadius: 19, backgroundColor: '#f5f6f7', alignItems: 'center', justifyContent: 'center' },
   content: { padding: 24 },

@@ -1,8 +1,8 @@
-import type { TransferPayload } from './banking';
+import type { RecurringTransferPayload, TransferPayload } from './banking';
 import { isSavingsGoalUpdate, type SavingsGoalUpdate } from './demoData';
 
 export const AGENT_PAGES = [
-  'overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings',
+  'overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings', 'recurring',
 ] as const;
 
 export type AgentPage = typeof AGENT_PAGES[number];
@@ -12,9 +12,10 @@ export type AgentAction =
   | { type: 'open_page'; page: AgentPage }
   | { type: 'update_savings_goal'; goal: SavingsGoalUpdate }
   | { type: 'prepare_transfer'; transfer: TransferPayload }
+  | { type: 'prepare_recurring_transfer'; transfer: RecurringTransferPayload }
   | { type: 'prepare_card_change'; frozen: boolean };
 
-export type CriticalAction = Extract<AgentAction, { type: 'prepare_transfer' | 'prepare_card_change' }>;
+export type CriticalAction = Extract<AgentAction, { type: 'prepare_transfer' | 'prepare_recurring_transfer' | 'prepare_card_change' }>;
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -35,12 +36,26 @@ export function isAgentAction(value: unknown): value is AgentAction {
   if (action.type === 'update_savings_goal') {
     return hasExactKeys(action, ['type', 'goal']) && isSavingsGoalUpdate(action.goal);
   }
-  if (action.type !== 'prepare_transfer' || !hasExactKeys(action, ['type', 'transfer'])) return false;
-  const transfer = action.transfer;
-  return hasExactKeys(transfer, ['recipient', 'account', 'amountCents', 'note']) &&
-    typeof transfer.recipient === 'string' && transfer.recipient === transfer.recipient.trim() &&
-    transfer.recipient.length > 0 && transfer.recipient.length <= 60 &&
-    typeof transfer.account === 'string' && /^\d{6,18}$/.test(transfer.account) &&
-    typeof transfer.amountCents === 'number' && Number.isSafeInteger(transfer.amountCents) && transfer.amountCents > 0 &&
-    typeof transfer.note === 'string' && transfer.note === transfer.note.trim() && transfer.note.length <= 120;
+  // Regular transfer
+  if (action.type === 'prepare_transfer') {
+    if (!hasExactKeys(action, ['type', 'transfer'])) return false;
+    const transfer = action.transfer;
+    return hasExactKeys(transfer, ['recipient', 'account', 'amountCents', 'note']) &&
+      typeof transfer.recipient === 'string' && transfer.recipient === transfer.recipient.trim() &&
+      transfer.recipient.length > 0 && transfer.recipient.length <= 60 &&
+      typeof transfer.account === 'string' && /^\d{6,18}$/.test(transfer.account) &&
+      typeof transfer.amountCents === 'number' && Number.isSafeInteger(transfer.amountCents) && transfer.amountCents > 0 &&
+      typeof transfer.note === 'string' && transfer.note === transfer.note.trim() && transfer.note.length <= 120;
+  }
+  // Recurring transfer
+  if (action.type !== 'prepare_recurring_transfer' || !hasExactKeys(action, ['type', 'transfer'])) return false;
+  const t = action.transfer;
+  return hasExactKeys(t, ['recipient', 'account', 'amountCents', 'note', 'recurrence', 'nextDate']) &&
+    typeof t.recipient === 'string' && t.recipient === t.recipient.trim() &&
+    t.recipient.length > 0 && t.recipient.length <= 60 &&
+    typeof t.account === 'string' && /^\d{6,18}$/.test(t.account) &&
+    typeof t.amountCents === 'number' && Number.isSafeInteger(t.amountCents) && t.amountCents > 0 &&
+    typeof t.note === 'string' && t.note === t.note.trim() && t.note.length <= 120 &&
+    typeof t.recurrence === 'string' && ['weekly', 'biweekly', 'monthly'].includes(t.recurrence) &&
+    typeof t.nextDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.nextDate);
 }

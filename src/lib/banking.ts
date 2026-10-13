@@ -5,6 +5,78 @@ export type TransferPayload = {
   note: string;
 };
 
+// ── Recurring transfers ──────────────────────────────────────────────
+
+export const RECURRENCE_TYPES = ['weekly', 'biweekly', 'monthly'] as const;
+export type RecurrenceType = (typeof RECURRENCE_TYPES)[number];
+
+export const RECURRENCE_LABELS: Record<RecurrenceType, string> = {
+  weekly: 'Every week',
+  biweekly: 'Every 2 weeks',
+  monthly: 'Every month',
+};
+
+export type RecurringTransferPayload = TransferPayload & {
+  recurrence: RecurrenceType;
+  nextDate: string; // ISO date string (YYYY-MM-DD)
+};
+
+export type RecurringTransferDraft = {
+  recipient: string;
+  account: string;
+  amount: string;
+  note: string;
+  recurrence: RecurrenceType;
+  nextDate: string;
+};
+
+export type RecurringTransferErrors = Partial<Record<keyof RecurringTransferDraft, string>>;
+
+export type RecurringTransferValidation =
+  | { valid: true; transfer: RecurringTransferPayload }
+  | { valid: false; errors: RecurringTransferErrors };
+
+/** Validate a recurring transfer draft. Reuses transfer validation + recurrence checks. */
+export function validateRecurringTransfer(draft: RecurringTransferDraft, balanceCents: number): RecurringTransferValidation {
+  const base = validateTransfer(draft, balanceCents);
+  if (!base.valid) return { valid: false, errors: base.errors };
+  const errors: RecurringTransferErrors = {};
+
+  // Validate nextDate: must be a valid YYYY-MM-DD date, and not in the past.
+  if (!draft.nextDate) {
+    errors.nextDate = 'Choose a start date for the recurring transfer.';
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.nextDate) || Number.isNaN(Date.parse(draft.nextDate))) {
+    errors.nextDate = 'Enter a valid date in YYYY-MM-DD format.';
+  } else {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const next = new Date(draft.nextDate + 'T00:00:00');
+    if (next < today) {
+      errors.nextDate = 'The start date cannot be in the past.';
+    }
+  }
+
+  if (Object.keys(errors).length) return { valid: false, errors };
+  return { valid: true, transfer: { ...base.transfer, recurrence: draft.recurrence, nextDate: draft.nextDate } };
+}
+
+/** Compute the next date for a recurring transfer, given the current date. */
+export function computeNextRecurrenceDate(recurrence: RecurrenceType, fromDate: string): string {
+  const date = new Date(fromDate + 'T00:00:00');
+  switch (recurrence) {
+    case 'weekly':
+      date.setDate(date.getDate() + 7);
+      break;
+    case 'biweekly':
+      date.setDate(date.getDate() + 14);
+      break;
+    case 'monthly':
+      date.setMonth(date.getMonth() + 1);
+      break;
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export type TransferDraft = {
   recipient: string;
   account: string;

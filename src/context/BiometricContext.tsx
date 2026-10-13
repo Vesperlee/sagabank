@@ -1,87 +1,147 @@
-import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createKeystoreSigner } from '../lib/biometric/keystoreSigner';
+import { createWebCryptoMockSigner } from '../lib/biometric/webCryptoMockSigner';
+import { BiometricSignError, type BiometricSigner } from '../lib/biometric/signer';
+import { DEMO_USER_ID, type GatewayDraft, type GatewayReceipt } from '../lib/biometric/protocol';
 import {
-  executeBiometricAuth,
-  generateBiometricSecret,
-  type BiometricAuthResult,
-} from '../lib/biometricCrypto';
+  describeGatewayFailure, enrollDevice, executeSigned, getBiometricConfig, isReceipt, requestChallenge,
+} from '../lib/biometric/gatewayClient';
+import { useAuth } from './AuthContext';
 
 /**
- * Biometric authentication context.
+ * Biometric transaction signing.
  *
- * Provides the ability to run a Face ID challenge-response cycle for any
- * critical action (transfers, card changes).  The cycle:
+ *   1. The server issues a one-time challenge bound to THIS draft (2 min).
+ *   2. The device signer prompts for the biometric and signs the challenge
+ *      with a key that never leaves the device.
+ *   3. The server verifies the signature against the enrolled PUBLIC key and
+ *      returns a single-use receipt bound to the draft hash.
+ *   4. The caller hands the receipt to the ledger (BankContext), which
+ *      redeems it with the server before changing anything.
  *
- *   1. digibank generates a challenge (nonce).
- *   2. Face ID is scanned — success determines whether a private key can be
- *      derived.
- *   3. The private key + challenge produce a unique signature.
- *   4. The signature is verified against the challenge + key pair.
- *   5. If verification passes, the critical action proceeds.
+ * Any error, cancel or failed check returns success:false (fail closed).
+ * Signer choice: Android Keystore when available (not built yet); otherwise
+ * the WebCrypto MOCK, only when the server reports DEMO_MOCK_BIOMETRIC=true;
+ * otherwise none, and critical actions are refused.
  */
 
+export type BiometricMode = 'loading' | 'keystore' | 'mock' | 'unavailable';
+
+export type BiometricAuthResult = Readonly<{
+  success: boolean;
+  reason: string;
+  receipt: GatewayReceipt | null;
+  /** True when the MOCK signer was used (software key, demo only). */
+  mock: boolean;
+}>;
+
 export type BiometricState = {
-  /**
-   * Run the full biometric challenge-response cycle for a critical action.
-   *
-   * Returns a `BiometricAuthResult` indicating whether the action is
-   * authorised.  This function is async because Face ID scanning and
-   * cryptographic operations are asynchronous.
-   *
-   * The caller is responsible for:
-   *   - Showing the biometric challenge UI before calling this.
-   *   - Proceeding with the action only if `result.success === true`.
-   */
-  authenticate: (actionLabel: string) => Promise<BiometricAuthResult>;
+  /** Sign `draft` with the device key and get a gateway receipt for it. */
+  authenticate: (actionLabel: string, draft: GatewayDraft) => Promise<BiometricAuthResult>;
+  mode: BiometricMode;
 };
 
 const BiometricContext = createContext<BiometricState | null>(null);
 
+function newDeviceId(): string {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  // TODO(keystore): persist per install (expo-secure-store) so the phone keeps its enrollment.
+  return `dev-${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}-${Date.now().toString(36)}`;
+}
+
+const fail = (reason: string, mock = false): BiometricAuthResult => ({ success: false, reason, receipt: null, mock });
+
 export function BiometricProvider({ children }: { children: React.ReactNode }) {
-  // Stable per-session biometric secret.  In a real system this would live in
-  // a hardware-backed Secure Enclave / Keymaster and only be released after
-  // biometric verification.  For the demo we generate it once per session.
-  const biometricSecretRef = useRef<string>(generateBiometricSecret());
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const { userId: authUserId } = useAuth();
+  const deviceIdRef = useRef<string>(newDeviceId());
+  const signerRef = useRef<BiometricSigner | null>(null);
+  const enrolledRef = useRef(false);
+  const busyRef = useRef(false);
+  const [mode, setMode] = useState<BiometricMode>('loading');
 
-  const authenticate = useCallback(async (actionLabel: string): Promise<BiometricAuthResult> => {
-    if (isAuthenticating) {
-      return {
-        success: false,
-        challenge: { id: 'CONCURRENT', nonce: '', createdAt: 0, expiresAt: 0 },
-        signature: null,
-        publicKey: null,
-        reason: 'A biometric verification is already in progress.',
-      };
+  const resolveSigner = useCallback(async (): Promise<BiometricSigner | null> => {
+    if (signerRef.current) return signerRef.current;
+    const keystore = createKeystoreSigner();
+    if (await keystore.isAvailable().catch(() => false)) {
+      signerRef.current = keystore;
+      return keystore;
     }
-    setIsAuthenticating(true);
+    const { mockBiometric } = await getBiometricConfig();
+    const mock = createWebCryptoMockSigner();
+    if (mockBiometric && await mock.isAvailable()) {
+      signerRef.current = mock;
+      return mock;
+    }
+    return null;
+  }, []);
+
+  const modeOf = (signer: BiometricSigner | null): BiometricMode => signer ? (signer.kind === 'mock' ? 'mock' : 'keystore') : 'unavailable';
+
+  useEffect(() => {
+    let active = true;
+    resolveSigner().then(signer => { if (active) setMode(modeOf(signer)); }, () => { if (active) setMode('unavailable'); });
+    return () => { active = false; };
+  }, [resolveSigner]);
+
+  const authenticate = useCallback(async (actionLabel: string, draft: GatewayDraft): Promise<BiometricAuthResult> => {
+    if (busyRef.current) return fail('A biometric verification is already in progress.');
+    busyRef.current = true;
+    let isMock = false;
     try {
-      // ── Step 1: Scan Face ID ──
-      // We use the Web Crypto API's available `crypto.subtle` to determine
-      // biometric availability.  On native platforms, expo-local-authentication
-      // would be used here; on web, we simulate Face ID with a confirmation
-      // prompt (the UI modal handles this).
-      //
-      // The `actionLabel` is shown to the user in the Face ID prompt so they
-      // know what action they are authorising.
-      const faceIdPassed = await scanFaceId(actionLabel);
+      const signer = await resolveSigner();
+      setMode(modeOf(signer));
+      if (!signer) {
+        return fail('Biometric signing is not available on this device, so this action cannot be approved. Nothing was changed.');
+      }
+      isMock = signer.kind === 'mock';
+      // Bind transaction challenges to the authenticated user's identity, so
+      // every critical action is verified under the SAME userId that passed
+      // login.  Falls back to DEMO_USER_ID if AuthContext is unavailable.
+      const userId = authUserId ?? DEMO_USER_ID;
+      const deviceId = deviceIdRef.current;
 
-      // ── Steps 2–4: derive key, generate signature, verify ──
-      const result = await executeBiometricAuth(faceIdPassed, biometricSecretRef.current);
-      return result;
+      // MOCK only: the software key has no biometric lock, so keep the existing
+      // platform prompt (or the on-screen confirmation on web) as its gate.
+      // The Keystore signer prompts inside sign() instead.
+      if (isMock && !(await scanFaceId(actionLabel))) {
+        return fail('Biometric verification was cancelled or failed. Nothing was changed.', isMock);
+      }
+
+      if (!enrolledRef.current) {
+        const key = await signer.enroll();
+        const enrolled = await enrollDevice({ userId, deviceId, ...key, signerKind: signer.kind });
+        if (!enrolled.ok) return fail(describeGatewayFailure(enrolled.reason), isMock);
+        enrolledRef.current = true;
+      }
+
+      const challenge = await requestChallenge({ userId, deviceId, draft });
+      if (!challenge.ok) {
+        if (challenge.reason === 'device_not_enrolled' || challenge.reason === 'device_revoked') enrolledRef.current = false;
+        return fail(describeGatewayFailure(challenge.reason), isMock);
+      }
+
+      let signature: string;
+      try {
+        signature = await signer.sign(challenge.challenge, `Verify to ${actionLabel}`);
+      } catch (err) {
+        const cancelled = err instanceof BiometricSignError && err.code === 'cancelled';
+        return fail(cancelled ? 'Biometric verification was cancelled. Nothing was changed.' : 'The device could not sign this request. Nothing was changed.', isMock);
+      }
+
+      const executed = await executeSigned({ challengeId: challenge.challengeId, userId, deviceId, draft, signature });
+      if (!executed.ok || !isReceipt(executed.receipt)) {
+        return fail(describeGatewayFailure(executed.ok ? 'invalid_receipt' : executed.reason), isMock);
+      }
+      return { success: true, reason: 'Signature verified by the bank gateway.', receipt: executed.receipt, mock: isMock };
     } catch (err) {
-      return {
-        success: false,
-        challenge: { id: 'ERROR', nonce: '', createdAt: 0, expiresAt: 0 },
-        signature: null,
-        publicKey: null,
-        reason: `Biometric verification error: ${err instanceof Error ? err.message : 'unknown error'}`,
-      };
+      return fail(`Biometric verification error: ${err instanceof Error ? err.message : 'unknown error'}. Nothing was changed.`, isMock);
     } finally {
-      setIsAuthenticating(false);
+      busyRef.current = false;
     }
-  }, [isAuthenticating]);
+  }, [resolveSigner, authUserId]);
 
-  return <BiometricContext.Provider value={{ authenticate }}>{children}</BiometricContext.Provider>;
+  return <BiometricContext.Provider value={{ authenticate, mode }}>{children}</BiometricContext.Provider>;
 }
 
 /**

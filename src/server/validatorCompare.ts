@@ -145,6 +145,47 @@ function compareTransferFields(
   return { comparisons, allMatch: comparisons.every(c => c.match) };
 }
 
+function compareRecurringTransferFields(
+  planner: PlannerDraft,
+  validator: ValidatorInterpretation,
+): { comparisons: FieldComparison[]; allMatch: boolean } {
+  const pt = planner.recurringTransfer;
+  const vt = validator.recurringTransfer;
+
+  if (!vt) {
+    const fields: (keyof NonNullable<PlannerDraft['recurringTransfer']>)[] = ['recipient', 'account', 'amountCents', 'note', 'recurrence', 'nextDate'];
+    const comparisons = fields.map(f => ({
+      field: f,
+      plannerValue: pt?.[f] ?? undefined,
+      validatorValue: undefined,
+      match: false,
+      note: 'Validator detected no recurring transfer intent.',
+    }));
+    return { comparisons, allMatch: false };
+  }
+  if (!pt) {
+    const fields: (keyof NonNullable<ValidatorInterpretation['recurringTransfer']>)[] = ['recipient', 'account', 'amountCents', 'note', 'recurrence', 'nextDate'];
+    const comparisons = fields.map(f => ({
+      field: f,
+      plannerValue: undefined,
+      validatorValue: vt[f] ?? undefined,
+      match: false,
+      note: 'Planner draft has no recurring transfer fields.',
+    }));
+    return { comparisons, allMatch: false };
+  }
+
+  const comparisons: FieldComparison[] = [
+    { field: 'recipient', plannerValue: pt.recipient, validatorValue: vt.recipient, match: recipientMatch(pt.recipient, vt.recipient, pt.account, vt.account) },
+    { field: 'account', plannerValue: pt.account, validatorValue: vt.account, match: stringMatch(pt.account, vt.account) },
+    { field: 'amountCents', plannerValue: pt.amountCents, validatorValue: vt.amountCents, match: amountMatch(pt.amountCents, vt.amountCents) },
+    { field: 'note', plannerValue: pt.note, validatorValue: vt.note, match: stringMatch(pt.note, vt.note) },
+    { field: 'recurrence', plannerValue: pt.recurrence, validatorValue: vt.recurrence, match: stringMatch(pt.recurrence, vt.recurrence) },
+    { field: 'nextDate', plannerValue: pt.nextDate, validatorValue: vt.nextDate, match: stringMatch(pt.nextDate, vt.nextDate) },
+  ];
+  return { comparisons, allMatch: comparisons.every(c => c.match) };
+}
+
 function compareCardChangeFields(
   planner: PlannerDraft,
   validator: ValidatorInterpretation,
@@ -407,6 +448,25 @@ export function checkAbnormalTransfer(
     }
   }
 
+  if (draft.intentType === 'prepare_recurring_transfer' && draft.recurringTransfer) {
+    const amount = draft.recurringTransfer.amountCents;
+
+    // ── Proportion check (deny) ──
+    // Recurring transfers get the same proportion denial as regular transfers.
+    // A recurring transfer that exceeds 50% of balance per cycle is denied outright.
+    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
+    if (ctx.balanceCents > 0) {
+      const proportion = amount / ctx.balanceCents;
+      if (proportion > proportionThreshold) {
+        deny = true;
+        denyReason =
+          `This recurring transfer of SGD ${(amount / 100).toFixed(2)} represents ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
+          `(threshold: ${(proportionThreshold * 100).toFixed(0)}%). For your security, recurring transfers exceeding ${(proportionThreshold * 100).toFixed(0)}% of your balance per cycle require additional verification. ` +
+          `Please call our customer service team at 1800-555-0182 to set up this recurring transfer with a representative.`;
+      }
+    }
+  }
+
   return { flagged: reasons.length > 0, reasons, deny, denyReason };
 }
 
@@ -542,6 +602,8 @@ function computeFieldComparisonsAndMatch(
   switch (validator.intentType) {
     case 'prepare_transfer':
       return compareTransferFields(planner, validator);
+    case 'prepare_recurring_transfer':
+      return compareRecurringTransferFields(planner, validator);
     case 'prepare_card_change':
       return compareCardChangeFields(planner, validator);
     case 'update_savings_goal':

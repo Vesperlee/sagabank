@@ -7,13 +7,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, validateTransfer, type TransferDraft, type TransferErrors, type TransferPayload } from '../lib/banking';
 import BiometricChallengeModal from './BiometricChallengeModal';
-import type { BiometricAuthResult } from '../lib/biometricCrypto';
+import type { BiometricAuthResult } from '../context/BiometricContext';
+import { useLedger } from '../context/BankContext';
+import type { GatewayDraft } from '../lib/biometric/protocol';
 
 type TransferModalProps = {
   visible: boolean;
   onClose: () => void;
   balanceCents: number;
-  onTransfer: (transfer: TransferPayload) => boolean;
 };
 
 const EMPTY_DRAFT: TransferDraft = { recipient: '', account: '', amount: '', note: '' };
@@ -27,7 +28,9 @@ export default function TransferModal(props: TransferModalProps) {
   return props.visible ? <TransferSession {...props} /> : null;
 }
 
-function TransferSession({ visible, onClose, balanceCents, onTransfer }: TransferModalProps) {
+function TransferSession({ visible, onClose, balanceCents }: TransferModalProps) {
+  // The money moves only through the ledger, with a receipt from the gateway.
+  const { commitWithReceipt } = useLedger();
   const { width, height } = useWindowDimensions();
   const compact = width < 600;
   const [stage, setStage] = useState<'form' | 'review' | 'success'>('form');
@@ -84,12 +87,12 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
   };
 
   // ── Called after the biometric challenge completes ──
-  const onBiometricResult = (bioResult: BiometricAuthResult) => {
+  const onBiometricResult = async (bioResult: BiometricAuthResult) => {
     setBioVisible(false);
     const transfer = pendingTransferRef.current;
     if (!transfer) return;
 
-    if (!bioResult.success) {
+    if (!bioResult.success || !bioResult.receipt) {
       // Face ID failed or signature mismatch — deny the transfer.
       setBioError(bioResult.reason);
       pendingTransferRef.current = null;
@@ -97,11 +100,15 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
       return;
     }
 
-    // Signature verified — proceed with the transfer.
+    // Signature verified by the gateway: the ledger redeems the receipt for
+    // this exact transfer before the balance changes.
     confirming.current = true;
     try {
-      if (!onTransfer(transfer)) {
-        setErrors({ amount: 'Your balance changed. Please check the amount and try again.' });
+      const outcome = await commitWithReceipt(bioResult.receipt, { type: 'prepare_transfer', transfer });
+      if (!outcome.ok) {
+        setErrors({ amount: outcome.reason === 'insufficient_balance_or_invalid'
+          ? 'Your balance changed. Please check the amount and try again.'
+          : 'The bank could not confirm this verified transfer. Nothing was changed. Please try again.' });
         setStage('form');
         confirming.current = false;
         return;
@@ -278,7 +285,8 @@ function TransferSession({ visible, onClose, balanceCents, onTransfer }: Transfe
         <BiometricChallengeModal
           visible={bioVisible}
           actionLabel={`transfer SGD ${formatMoney(reviewed.amountCents)} to ${reviewed.recipient}`}
-          onResult={onBiometricResult}
+          draft={{ type: 'prepare_transfer', transfer: reviewed } satisfies GatewayDraft}
+          onResult={(result) => { void onBiometricResult(result); }}
           onClose={() => { setBioVisible(false); pendingTransferRef.current = null; }}
         />
       )}
