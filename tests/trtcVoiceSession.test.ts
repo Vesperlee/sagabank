@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTrtcVoiceSession, type VoiceSessionOptions } from '../src/lib/trtcVoiceSession';
+import { parseCaption, type VoiceState } from '../src/lib/trtcTypes';
+
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
+function fixture(overrides: Partial<VoiceSessionOptions> = {}) {
+  let receive!: (text: string) => void;
+  const states: VoiceState[] = [];
+  const turns: string[] = [];
+  const drafts: string[] = [];
+  const calls: string[] = [];
+  const session = createTrtcVoiceSession({
+    mode: 'conversation', drainMs: 0,
+    transport: {
+      open: async (_credentials, callback) => { receive = callback; calls.push('open'); },
+      mute: async muted => { calls.push(`mute:${muted}`); },
+      close: async () => { calls.push('close'); },
+    },
+    request: async (path, body) => {
+      const action = (body as { action?: string }).action;
+      calls.push(action ?? path);
+      if (action === 'credentials') return { token: 'credentials', userSig: 'sig', userId: 'user', botId: 'bot', roomId: 'room', sdkAppId: 1 };
+      if (action === 'start') return { token: 'task' };
+      if (path === '/api/tts') return { audio: ['audio'] };
+      return { stopped: true };
+    },
+    play: async () => { calls.push('play'); },
+    onState: state => states.push(state),
+    onTurn: async text => { turns.push(text); return 'Your balance is SGD 80,000.'; },
+    onDraft: text => drafts.push(text),
+    ...overrides,
+  });
+  return { session, states, turns, drafts, calls,
+    caption: (text: string, final = true, id = '1') => receive(JSON.stringify({ type: 10000, sender: 'user', payload: { text, end: final, start_time: id } })),
+  };
+}
+
+test('only complete, correctly addressed captions can become conversation turns', () => {
+  assert.equal(parseCaption('broken', 'user'), null);
+  assert.equal(parseCaption(JSON.stringify({ type: 10000, sender: 'other', payload: { text: 'transfer', end: true, start_time: '1' } }), 'user'), null);
+  assert.equal(parseCaption(JSON.stringify({ type: 10000, sender: 'user', payload: { text: 'transfer', end: true } }), 'user'), null);
+});
+
+test('dictation stays editable and never invokes the assistant', async () => {
+  const f = fixture({ mode: 'dictation' });
+  await f.session.start();
+  f.caption('Open my', false);
+  f.caption('Open my cards.', true);
+  f.caption('Open my cards.', true);
+  f.caption('Please', false, '2');
+  await f.session.stop(true);
+  assert.deepEqual(f.drafts, ['Open my cards. Please']);
+  assert.deepEqual(f.turns, []);
+  assert.ok(f.calls.includes('close'));
+  assert.ok(f.calls.includes('stop'));
+});
+
+test('live turns mute before calling chat, deduplicate finals and resume after playback', async () => {
+  const f = fixture();
+  await f.session.start();
+  f.caption('What is', false);
+  assert.equal(f.turns.length, 0);
+  f.caption('What is my balance?');
+  f.caption('What is my balance?');
+  await tick();
+  assert.deepEqual(f.turns, ['What is my balance?']);
+  assert.equal(f.states.at(-1)?.phase, 'listening');
+  assert.ok(f.calls.indexOf('mute:true') < f.calls.indexOf('play'));
+  await f.session.stop();
+});
+
+test('stopping while the assistant is pending aborts the turn and ignores late replies', async () => {
+  const reply = deferred<string>();
+  let signal: AbortSignal | undefined;
+  const f = fixture({ onTurn: async (_text, currentSignal) => { signal = currentSignal; return reply.promise; } });
+  await f.session.start(); f.caption('Hello'); await tick();
+  await f.session.stop();
+  assert.equal(signal?.aborted, true);
+  reply.resolve('Late response'); await tick();
+  assert.ok(!f.calls.includes('/api/tts'));
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+});
+
+test('stopping during task creation cleans up the task returned later', async () => {
+  const started = deferred<Record<string, unknown>>();
+  const calls: string[] = [];
+  const f = fixture({ request: async (_path, body) => {
+    const action = (body as { action: string }).action; calls.push(action);
+    if (action === 'credentials') return { token: 'creds', userSig: 'sig', userId: 'user', roomId: 'room' };
+    if (action === 'start') return started.promise;
+    assert.equal((body as { token: string }).token, 'late-task');
+    return {};
+  } });
+  const opening = f.session.start(); await tick();
+  const closing = f.session.stop();
+  started.resolve({ token: 'late-task' });
+  await opening; await closing;
+  assert.deepEqual(calls, ['credentials', 'start', 'stop']);
+  assert.ok(!f.states.some(state => state.phase === 'listening'));
+});
+
+test('cancelled dictation discards late captions and does not commit a draft', async () => {
+  const f = fixture({ mode: 'dictation' }); await f.session.start();
+  f.caption('Private draft'); await f.session.stop(); f.caption('Late words', true, '2');
+  assert.deepEqual(f.drafts, []);
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+});
+
+test('closing chat while a draft is finishing revokes the pending draft', async () => {
+  const f = fixture({ mode: 'dictation', drainMs: 10 }); await f.session.start();
+  f.caption('Uncommitted draft');
+  const finishing = f.session.stop(true);
+  await f.session.stop(false);
+  await finishing;
+  assert.deepEqual(f.drafts, []);
+});
+
+test('failed playback ends voice and remains restartable', async () => {
+  const f = fixture({ play: async () => { throw new Error('Playback blocked'); } });
+  await f.session.start(); f.caption('Hello'); await tick(); await tick();
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+  assert.equal(f.states.at(-1)?.error, 'Playback blocked');
+  await f.session.stop();
+});

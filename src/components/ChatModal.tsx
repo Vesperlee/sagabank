@@ -79,48 +79,30 @@ export default function ChatModal({
   const { savingsGoal, notifications, recentTransfers } = useBank();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const sendingRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
   const activeUserId = useRef<number | null>(null);
-  // Live speech: when a final transcript arrives, send it like a normal
-  // message. After the reply lands, speak it aloud via TTS.
-  const speakReplyRef = useRef(false);
   const liveSpeech = useTencentLiveSpeech({
-    onFinalTranscript: (text) => {
-      if (speakReplyRef.current) return; // already waiting for a reply
-      speakReplyRef.current = true;
-      sendLiveMessage(text);
-    },
+    onFinalTranscript: (text, signal) => sendLiveMessage(text, signal),
+    onDraftTranscript: text => setDraft(current => current.trim() ? `${current.trimEnd()} ${text}` : text),
   });
+  const stopVoice = liveSpeech.stop;
+  const voiceBusy = liveSpeech.mode === 'dictation';
 
-  async function sendLiveMessage(text: string) {
+  async function sendLiveMessage(text: string, signal: AbortSignal): Promise<string | null> {
     const trimmed = text.trim();
     if (!trimmed || trimmed.length > 2000 || sendingRef.current || voiceBusy) {
-      speakReplyRef.current = false;
-      return;
+      return null;
     }
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
     setMessages(nextMessages);
-    void requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers });
+    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers }, signal);
   }
 
-  // When the assistant reply lands and we're in live-speak mode, TTS it.
-  const lastReplyRef = useRef<number>(0);
-  useEffect(() => {
-    if (!speakReplyRef.current) return;
-    const last = messages[messages.length - 1];
-    if (last?.role === 'assistant' && last.id !== lastReplyRef.current) {
-      lastReplyRef.current = last.id;
-      speakReplyRef.current = false;
-      void liveSpeech.speak(last.text);
-    }
-  }, [messages, liveSpeech]);
-
-  const liveVoiceBusy = liveSpeech.state !== 'idle';
+  const liveVoiceBusy = liveSpeech.phase !== 'idle';
   const canSend = draft.trim().length > 0 && draft.trim().length <= 2000 && !isSending && !voiceBusy && !liveVoiceBusy;
   const canRetry = !isSending && !voiceBusy && !liveVoiceBusy;
 
@@ -137,7 +119,7 @@ export default function ChatModal({
   // Dismissing chat revokes a request that has not returned yet, including any action.
   useEffect(() => {
     if (visible) return;
-    liveSpeech.stop();
+    stopVoice();
     if (!requestRef.current) return;
     const request = requestRef.current;
     requestRef.current = null;
@@ -147,14 +129,16 @@ export default function ChatModal({
     const id = activeUserId.current;
     activeUserId.current = null;
     setMessages(current => current.map(message => message.id === id ? { ...message, failed: true } : message));
-  }, [visible, setMessages, liveSpeech]);
+  }, [visible, setMessages, stopVoice]);
 
-  async function requestReply(userId: number, text: string, request: ChatRequest) {
-    if (sendingRef.current) return;
+  async function requestReply(userId: number, text: string, request: ChatRequest, voiceSignal?: AbortSignal): Promise<string | null> {
+    if (sendingRef.current || voiceSignal?.aborted) return null;
     sendingRef.current = true;
     setIsSending(true);
     setFailedRequest(null);
     const controller = new AbortController();
+    const cancelVoiceRequest = () => controller.abort();
+    voiceSignal?.addEventListener('abort', cancelVoiceRequest, { once: true });
     requestRef.current = controller;
     activeUserId.current = userId;
     const timeout = setTimeout(() => controller.abort(), 55000);
@@ -184,14 +168,11 @@ export default function ChatModal({
         failure = 'The assistant returned an unsupported action. Nothing was changed.';
         throw new Error('Invalid agent action');
       }
-      if (requestRef.current !== controller) return;
+      if (requestRef.current !== controller || controller.signal.aborted) return null;
 
-      // The server runs the independent Validator (GLM-5.3, separate call
-      // with no access to the Planner's draft) for critical actions (transfer
-      // or card change) before returning.  If the validator freezes, the
-      // action is withheld — data.reply already contains the freeze message
-      // and data.action is absent.  If the validator passes, data.action is
-      // present and data.validation contains the verdict for transparency.
+      // The server reviews and corrects critical drafts in a second GLM 5.3
+      // Thinking call. Only a verified final action reaches the approval flow;
+      // unclear requests or failed reviews return a message with no action.
       const action = 'action' in data && isAgentAction(data.action) ? data.action as AgentAction : null;
 
       const result = action ? onAction(action) : null;
@@ -205,13 +186,17 @@ export default function ChatModal({
         ...current.map((message) => message.id === userId ? { ...message, failed: false } : message),
         reply,
       ]);
+      return reply.text;
     } catch (catchErr) {
-      if (requestRef.current !== controller) return;
+      if (requestRef.current !== controller) return null;
       if (controller.signal.aborted) failure = 'The assistant took too long to respond. Please try again.';
+      if (voiceSignal?.aborted) failure = 'Voice conversation ended before the reply arrived. Nothing was changed.';
       console.error('[ChatModal] requestReply catch —', catchErr instanceof Error ? `${catchErr.message}\n${catchErr.stack}` : String(catchErr));
       setMessages((current) => current.map((message) => message.id === userId ? { ...message, failed: true } : message));
       setFailedRequest({ userId, text, request, error: failure });
+      return null;
     } finally {
+      voiceSignal?.removeEventListener('abort', cancelVoiceRequest);
       clearTimeout(timeout);
       if (requestRef.current === controller) {
         requestRef.current = null;
@@ -224,7 +209,7 @@ export default function ChatModal({
 
   function sendMessage(value: string) {
     const text = value.trim();
-    if (!text || text.length > 2000 || sendingRef.current || voiceBusy) return;
+    if (!text || text.length > 2000 || sendingRef.current || liveVoiceBusy) return;
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
@@ -438,31 +423,33 @@ export default function ChatModal({
                   </Pressable>
                 </View>
                 <VoiceInputButton
-                  active={visible && liveSpeech.state === 'idle'}
-                  disabled={isSending || liveVoiceBusy}
-                  onBusyChange={setVoiceBusy}
-                  onTranscript={text => setDraft(current => current.trim() ? `${current.trimEnd()} ${text}` : text)}
+                  active={visible}
+                  disabled={isSending || (liveVoiceBusy && !voiceBusy)}
+                  phase={voiceBusy ? liveSpeech.phase : 'idle'}
+                  transcript={voiceBusy ? liveSpeech.transcript : ''}
+                  onStart={() => liveSpeech.start('dictation')}
+                  onStop={() => liveSpeech.stop(true)}
+                  onCancel={() => liveSpeech.stop()}
                 />
                 <LiveSpeechButton
                   supported={liveSpeech.supported}
-                  state={liveSpeech.state}
-                  interimTranscript={liveSpeech.interimTranscript}
+                  state={voiceBusy ? 'idle' : liveSpeech.phase}
+                  interimTranscript={voiceBusy ? '' : liveSpeech.transcript}
                   error={liveSpeech.error}
                   active={visible}
                   disabled={isSending || voiceBusy}
                   onPress={() => {
-                    if (liveSpeech.state !== 'idle') {
+                    if (liveSpeech.phase !== 'idle') {
                       liveSpeech.stop();
                     } else {
                       liveSpeech.start();
                     }
                   }}
                 />
-                {liveSpeech.state !== 'idle' && (
+                {liveSpeech.mode === 'conversation' && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="End live voice conversation"
-                    disabled={liveSpeech.state === 'processing'}
                     onPress={() => liveSpeech.stop()}
                     style={({ pressed }) => [styles.endLiveButton, pressed && styles.pressed]}
                   >
@@ -473,7 +460,7 @@ export default function ChatModal({
                 {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
-                  <Text style={styles.demoNoteText}>Chat, voice recordings and demo account context go to NanoGPT. Critical actions need separate approval.</Text>
+                  <Text style={styles.demoNoteText}>Tencent processes voice and spoken replies. NanoGPT processes chat and demo account context. Live voice sends each completed sentence automatically; transfers and card changes need separate approval.</Text>
                 </View>
               </View>
             </SafeAreaView>

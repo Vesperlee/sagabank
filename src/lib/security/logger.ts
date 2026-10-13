@@ -99,7 +99,8 @@ export function logSecurityEvent(
  */
 export type ValidatorEventType =
   | 'validator_llm_call'      // one per LLM call: timing, finish_reason, schema result
-  | 'validator_verified'      // independent reading matches the draft
+  | 'validator_verified'      // review confirms the draft
+  | 'validator_corrected'     // review corrected the draft before approval
   | 'validator_mismatch'      // independent reading DISAGREES with the draft
   | 'validator_ambiguity'     // transcript genuinely ambiguous
   | 'validator_injection'     // injection detected in the transcript

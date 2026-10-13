@@ -1,55 +1,28 @@
 import { getTencentConfig } from '../../server/tencentSig';
 import { synthesizeLongSpeech } from '../../server/tencentTts';
+import { allowedVoiceOrigin, voiceBody, voiceJson } from '../../server/tencentApi';
 
-/**
- * POST /api/tts
- *
- * Body: { text: string }
- * Response: { audio: string[] }  (array of base64-encoded MP3 chunks)
- *
- * The client plays each chunk sequentially via an Audio element.
- * The SecretId/SecretKey never leave the server.
- */
-export const POST = async function POST(request: Request): Promise<Response> {
-  if (request.method !== 'POST') {
-    return Response.json({ error: 'Use POST.' }, { status: 405, headers: { Allow: 'POST' } });
-  }
-
-  const config = getTencentConfig();
-  if (!config || !config.secretId || !config.cloudSecretKey) {
-    return Response.json(
-      { error: 'Tencent TTS is not configured. Set TENCENT_SECRET_ID and TENCENT_CLOUD_SECRET_KEY in .env.local' },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  let body: { text?: unknown };
-  try {
-    body = await request.json() as { text?: unknown };
-  } catch {
-    return Response.json({ error: 'Invalid JSON.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
-  }
-
+let active = 0;
+let requests = 0;
+let windowStart = Date.now();
+export async function POST(request: Request): Promise<Response> {
+  if (!allowedVoiceOrigin(request)) return voiceJson({ error: 'Open voice from the banking app.' }, 403);
+  let body: Record<string, unknown>;
+  try { body = await voiceBody(request); } catch { return voiceJson({ error: 'Invalid speech request.' }, 400); }
   const text = typeof body.text === 'string' ? body.text.trim() : '';
-  if (!text || text.length > 2000) {
-    return Response.json({ error: 'Provide text (1–2000 characters).' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
-  }
-
+  if (!text || text.length > 8000) return voiceJson({ error: 'Provide text between 1 and 8,000 characters.' }, 400);
+  const config = getTencentConfig();
+  if (!config?.secretId || !config.cloudSecretKey) return voiceJson({ error: 'Tencent speech playback is not configured.' }, 503);
+  if (Date.now() - windowStart >= 60000) { windowStart = Date.now(); requests = 0; }
+  if (active >= 2 || requests >= 20) return voiceJson({ error: 'Speech playback is busy. Please try again shortly.' }, 429);
+  requests++; active++;
   try {
     const audio = await synthesizeLongSpeech(text, {
-      secretId: config.secretId,
-      secretKey: config.cloudSecretKey,
-      region: config.region,
-      voiceType: config.ttsVoiceType,
+      secretId: config.secretId, secretKey: config.cloudSecretKey, region: config.region,
+      voiceType: config.ttsVoiceType, signal: AbortSignal.any([request.signal, AbortSignal.timeout(60000)]),
     });
-    return Response.json(
-      { audio },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return voiceJson({ audio });
   } catch {
-    return Response.json(
-      { error: 'Text-to-speech failed. Please try again.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-};
+    return voiceJson({ error: 'Tencent speech playback failed. Your reply is still available in chat.' }, 502);
+  } finally { active--; }
+}

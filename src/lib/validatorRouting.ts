@@ -1,6 +1,6 @@
 /**
  * Validator routing — the ONE place that decides whether a chat reply is
- * sent to the independent Validator.
+ * sent to the draft-review Validator.
  *
  * Every reply from /api/chat falls into exactly one route:
  *

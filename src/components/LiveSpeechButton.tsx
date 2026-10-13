@@ -1,11 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { LiveSpeechState } from '../lib/useLiveSpeech';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { VoicePhase } from '../lib/trtcTypes';
 
 export type LiveSpeechButtonProps = {
   supported: boolean;
-  state: LiveSpeechState;
+  state: VoicePhase;
   interimTranscript: string;
   error: string;
   active: boolean;
@@ -15,8 +15,6 @@ export type LiveSpeechButtonProps = {
 
 export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
   const { supported, state, interimTranscript, error, active, disabled, onPress } = props;
-
-  if (Platform.OS !== 'web') return null;
 
   if (!supported) {
     return (
@@ -29,12 +27,13 @@ export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
   }
 
   const listening = state === 'listening';
-  const processing = state === 'processing';
-  const unavailable = !active || disabled;
+  const processing = ['connecting', 'thinking', 'speaking', 'stopping'].includes(state);
+  const running = state !== 'idle';
+  const unavailable = !active || (!running && disabled) || state === 'stopping';
 
-  const label = listening ? 'Stop live conversation' : 'Start a live voice conversation';
+  const label = running ? 'Stop live conversation' : 'Start a live voice conversation';
   const status = processing
-    ? 'Speaking reply…'
+    ? state === 'connecting' ? 'Connecting voice…' : state === 'thinking' ? 'digi is thinking…' : state === 'stopping' ? 'Ending voice…' : 'Speaking reply…'
     : listening
       ? interimTranscript
         ? `"${interimTranscript}"`
