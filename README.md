@@ -50,10 +50,10 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Editable savings goal name and target shared by the dashboard and chat, with validated amounts and live progress.
 - Notification summaries in chat use the same notification records as the bell, without opening it or marking items read.
 - Separate approval and receipt screens for agent-requested transfers and card changes, with cancellation, expiry, and one-time execution.
-- Tencent TRTC streaming transcription on web, Android, and iOS. Dictation becomes an editable draft; live voice input sends completed utterances to the assistant and displays text replies.
+- Tencent TRTC streaming transcription on web, Android, and iOS. Dictation becomes an editable draft; live conversation sends completed utterances to the assistant, displays replies, and reads them aloud using Deepgram.
 - Notification, account detail, help, and preferences dialogs with sample information.
 
-Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, sample card status, savings goal, and notification records to NanoGPT when model interpretation is needed. Common explicit navigation and notification-summary commands are resolved by the app server without a provider call. Transfers and card changes require model drafting and review. Voice audio streams to Tencent TRTC for transcription; assistant replies appear as text. Completed live-voice transcripts pass through the same NanoGPT banking assistant. Chat history persists across pages within the current app session; **Start a new chat** clears it. Savings goal edits last for the app session and do not move money; the saved amount is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
+Banking data is fictional and kept in memory. Refreshing or restarting resets the demo. There are no customer accounts, network banking connection, payment service, database, or real transfers. AI chat sends your messages, recent conversation, fictional balance, sample card status, savings goal, and notification records to NanoGPT when model interpretation is needed. Common explicit navigation and notification-summary commands are resolved by the app server without a provider call. Transfers and card changes require model drafting and review. Voice audio streams to Tencent TRTC for transcription; completed assistant replies appear as text and are sent to Deepgram for speech synthesis during live conversation. Completed live-voice transcripts pass through the same NanoGPT banking assistant. Chat history persists across pages within the current app session; **Start a new chat** clears it. Savings goal edits last for the app session and do not move money; the saved amount is an illustrative sample separate from the available account balance. Card freezing changes only the sample status. This is an independent hackathon prototype, not an official DPS application.
 
 ## Agent actions and approval
 
@@ -105,11 +105,11 @@ Each user message can contain up to 2,000 characters. The app sends up to 19 rec
 
 ### Tencent voice: web, Android, and iOS
 
-In **Ask digi**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. The live voice control sends each completed sentence automatically and shows the assistant's reply as text. The microphone pauses while the assistant thinks, then listening resumes. Stop remains available during connection and thinking. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice. Spoken replies are currently disabled.
+In **Ask digi**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. **Live conversation — talk and listen** sends each completed sentence automatically, shows the assistant's reply as text, and reads it aloud using Deepgram. The microphone pauses while the assistant thinks and speaks, then listening resumes. Stop remains available during connection, thinking, and playback. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice and cancels playback. If speech generation fails, the text reply remains available in chat.
 
 Audio is published to a randomly named TRTC room. The server creates short-lived UserSig credentials and starts a targeted `StartAITranscription` task. Captions arrive through TRTC custom messages. A separate bot identity subscribes only to that session's user. Stop closes the room and calls `StopAITranscription`; Tencent's 60-second room-idle timeout also cleans up if the network disappears.
 
-Live voice input combines TRTC transcription with the existing validated banking chat endpoint and text replies. It does not use Tencent's hosted `StartAIConversation` LLM bot. This keeps account context, action validation, and separate human approval in the existing app flow. Voice cannot approve transfers or card changes. No TTS activation is required, and the app makes no speech-synthesis requests.
+Live conversation combines TRTC transcription with the existing validated banking chat endpoint and Deepgram speech. It does not use Tencent's hosted `StartAIConversation` LLM bot. This keeps account context, action validation, and separate human approval in the existing app flow. Voice cannot approve transfers or card changes. Deepgram only reads the completed reply; transaction drafting and verification still use GLM 5.3 Thinking.
 
 #### Credentials
 
@@ -134,11 +134,25 @@ node --env-file=.env.local --import tsx scripts/check-tencent-voice.ts
 
 This starts/stops an empty transcription task, using Tencent quota. It prints only success or sanitized error codes. It does not validate microphone capture.
 
+#### Deepgram spoken replies
+
+Add `DEEPGRAM_API_KEY` to `.env.local` using a project API key from the [Deepgram Console](https://console.deepgram.com/). The project needs access and available allowance for speech synthesis. Optional `DEEPGRAM_TTS_MODEL` defaults to `aura-2-thalia-en`; use an Aura voice model supported by your account. Gemini and FreeTTS keys are no longer used.
+
+The server's `POST /api/tts` sends only the final reply text to Deepgram's `/v1/speak` endpoint and returns MP3 audio. The key stays on the server. Longer replies are split without dropping text, with at most 1,000 characters per request. A 45-second generation timeout, response-size bound, and per-process demo limits of 60 requests per minute and two concurrent requests apply. These are app limits, separate from the provider's account limits. Browser audio is enabled by the Start tap; native playback uses temporary MP3 files that are removed afterward.
+
+Verify provider access with a synthetic greeting (uses Deepgram quota):
+
+```sh
+node --env-file=.env.local --import tsx scripts/check-deepgram-voice.ts
+```
+
+Optionally append a local `.mp3` output path to save the greeting. A provider refusal requires checking the key's permissions and project allowance; a quota error leaves the reply visible in chat. See [Deepgram's speech API](https://developers.deepgram.com/reference/text-to-speech/speak-request).
+
 #### Native builds and deployment
 
 TRTC uses `trtc-sdk-v5` on web and `trtc-react-native` on Android/iOS. The native package is autolinked; the Expo Audio configuration supplies microphone permissions. **Expo Go and old APKs do not contain the new native module.** Rebuild and reinstall Android/iOS using the project's development or release build process. Test on real devices, including permission denial, backgrounding, and stopping during a reply. iOS compilation requires macOS/Xcode or an EAS build.
 
-Native apps use the deployed Expo Router origin configured in `app.json`. Deploy the updated API routes and set every Tencent server variable in the EAS production environment before testing an installed app. Local `.env.local` is not uploaded. Web microphone access requires HTTPS or localhost.
+Native apps use the deployed Expo Router origin configured in `app.json`, or `EXPO_PUBLIC_API_BASE_URL` when set. Deploy the updated API routes and set every Tencent server variable plus `DEEPGRAM_API_KEY` in the EAS production environment with **Sensitive** visibility before testing an installed app. Set `DEEPGRAM_TTS_MODEL` there only if overriding the default. Local `.env.local` is not uploaded. Restart Expo after local configuration changes; deploy again after production environment changes. Web microphone access requires HTTPS or localhost.
 
 The old upload-based `/api/transcribe` and ASR-signature `/api/trtc-sig` endpoints return an upgrade message; refresh old web clients and rebuild old native clients. Voice creation has per-process demo request limits, exact browser-origin checks, bounded input, and no-store responses. Production use also needs authenticated users and shared quotas.
 

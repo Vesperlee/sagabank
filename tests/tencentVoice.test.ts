@@ -5,7 +5,6 @@ import test from 'node:test';
 import { genUserSig, getTencentConfig } from '../src/server/tencentSig';
 import { createTrtcSessionHandler } from '../src/server/trtcSession';
 import { callTencent, signedHeaders } from '../src/server/tencentApi';
-import { POST as removedTts } from '../src/app/api/tts+api';
 
 const config = { sdkAppId: '1400000000', secretKey: 'trtc-secret', cloudSecretKey: 'cloud-secret', secretId: 'cloud-id', region: 'ap-singapore' };
 const request = (body: object, origin = 'http://localhost:8081') => new Request('http://localhost:8081/api/trtc-session', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) });
@@ -85,18 +84,6 @@ test('does not leak provider messages or credentials in client errors', async ()
   const body = await response.text();
   assert.match(body, /Enable TRTC/);
   assert.ok(!body.includes(config.cloudSecretKey));
-});
-
-test('the removed TTS endpoint cannot invoke a provider, even for old clients', async () => {
-  const originalFetch = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => { calls++; throw new Error('TTS must not call the provider'); };
-  try {
-    const response = removedTts();
-    assert.equal(response.status, 410);
-    assert.match((await response.json()).error, /disabled/);
-    assert.equal(calls, 0);
-  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('Tencent API errors expose only the error code', async () => {

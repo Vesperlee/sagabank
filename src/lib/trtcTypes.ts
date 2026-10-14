@@ -6,7 +6,7 @@ export type VoiceTransport = {
   mute: (muted: boolean) => Promise<void>;
   close: () => Promise<void>;
 };
-export type VoicePhase = 'idle' | 'connecting' | 'listening' | 'thinking' | 'stopping';
+export type VoicePhase = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'stopping';
 export type VoiceMode = 'dictation' | 'conversation';
 export type VoiceState = { phase: VoicePhase; mode: VoiceMode | null; transcript: string; error: string };
 

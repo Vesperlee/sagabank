@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { createTransport } from './trtcTransport';
 import { createTrtcVoiceSession } from './trtcVoiceSession';
+import { createSpeechPlayer } from './voicePlayback';
+import { apiUrl } from './apiBase';
 import type { VoiceMode, VoiceState } from './trtcTypes';
 
 const initial: VoiceState = { phase: 'idle', mode: null, transcript: '', error: '' };
@@ -13,11 +15,11 @@ type Options = {
 async function request(path: string, body: object, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const timer = setTimeout(abort, 25000);
+  const timer = setTimeout(abort, path === '/api/tts' ? 55000 : 25000);
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
   try {
-    const response = await fetch(path, {
+    const response = await fetch(apiUrl(path), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
     });
     const data = await response.json();
@@ -36,7 +38,7 @@ export function useTencentLiveSpeech(options: Options) {
   const start = useCallback((mode: VoiceMode = 'conversation') => {
     if (session.current) return;
     const current = createTrtcVoiceSession({
-      mode, transport: createTransport(), request,
+      mode, transport: createTransport(), request, playback: createSpeechPlayer(),
       onTurn: (text, signal) => callbacks.current.onFinalTranscript(text, signal),
       onDraft: text => { if (mounted.current) callbacks.current.onDraftTranscript(text); },
       onState: next => {

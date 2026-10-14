@@ -27,18 +27,18 @@ export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
   }
 
   const listening = state === 'listening';
-  const processing = ['connecting', 'thinking', 'stopping'].includes(state);
+  const processing = ['connecting', 'thinking', 'speaking', 'stopping'].includes(state);
   const running = state !== 'idle';
   const unavailable = !active || (!running && disabled) || state === 'stopping';
 
-  const label = running ? 'Stop live voice input' : 'Start live voice input with text replies';
+  const label = running ? 'Stop live conversation' : 'Start live conversation with spoken replies';
   const status = processing
-    ? state === 'connecting' ? 'Connecting voice…' : state === 'thinking' ? 'digi is thinking…' : 'Ending voice…'
+    ? state === 'connecting' ? 'Connecting voice…' : state === 'thinking' ? 'digi is thinking…' : state === 'speaking' ? 'digi is speaking…' : 'Ending voice…'
     : listening
       ? interimTranscript
         ? `"${interimTranscript}"`
         : 'Listening… just start talking.'
-      : 'Live voice — speak your request, read the reply';
+      : 'Live conversation — talk and listen';
 
   return (
     <View style={styles.container}>
@@ -61,7 +61,7 @@ export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
             <ActivityIndicator size="small" color="#ffffff" />
           ) : (
             <Ionicons
-              name={listening ? 'stop' : 'mic-outline'}
+              name={listening ? 'stop' : 'headset-outline'}
               size={19}
               color={listening || processing ? '#ffffff' : '#2563eb'}
             />

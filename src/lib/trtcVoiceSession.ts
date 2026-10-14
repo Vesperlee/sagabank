@@ -1,9 +1,11 @@
 import { parseCaption, type VoiceCredentials, type VoiceMode, type VoiceState, type VoiceTransport } from './trtcTypes';
+import { speechChunks } from './speechChunks';
 
 export type VoiceSessionOptions = {
   mode: VoiceMode;
   transport: VoiceTransport;
   request: (path: string, body: object, signal?: AbortSignal) => Promise<Record<string, unknown>>;
+  playback: { prepare: () => Promise<void>; play: (audio: string, signal: AbortSignal) => Promise<void>; close: () => void };
   onState: (state: VoiceState) => void;
   onTurn: (text: string, signal: AbortSignal) => Promise<string | null>;
   onDraft: (text: string) => void;
@@ -36,6 +38,7 @@ export function createTrtcVoiceSession(options: VoiceSessionOptions) {
     saveRequested = saveDraft;
     stopped = true;
     controller.abort();
+    options.playback.close();
     if (timer) clearTimeout(timer);
     emit({ phase: 'stopping', error });
     closing = (async () => {
@@ -68,7 +71,16 @@ export function createTrtcVoiceSession(options: VoiceSessionOptions) {
       const reply = await options.onTurn(text, controller.signal);
       if (stopped) return;
       if (!reply) { await stop(); return; }
-      // Replies stay in chat; resume listening as soon as the text turn finishes.
+      for (const chunk of speechChunks(reply)) {
+        const audio = await options.request('/api/tts', { text: chunk }, controller.signal);
+        if (stopped) return;
+        if (audio.mimeType !== 'audio/mpeg' || typeof audio.audio !== 'string' || !audio.audio || audio.audio.length > 12 * 1024 * 1024) {
+          throw new Error('No playable speech was returned. Your reply is available in chat.');
+        }
+        emit({ phase: 'speaking', transcript: '' });
+        await options.playback.play(audio.audio, controller.signal);
+        if (stopped) return;
+      }
       await transport.mute(false);
       if (!stopped) emit({ phase: 'listening', transcript: '' });
     } catch (error) { fail(error instanceof Error ? error.message : 'Voice conversation failed. Please try again.'); }
@@ -95,6 +107,9 @@ export function createTrtcVoiceSession(options: VoiceSessionOptions) {
     async start() {
       emit({ phase: 'connecting' });
       opening = (async () => {
+        // Runs immediately within the Start gesture so browsers allow later playback.
+        if (mode === 'conversation') await options.playback.prepare();
+        if (stopped) return;
         credentials = await options.request('/api/trtc-session', { action: 'credentials' }) as VoiceCredentials;
         if (stopped) return;
         if (!credentials.token || !credentials.userSig || !credentials.roomId) throw new Error('Invalid voice session response.');

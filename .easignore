@@ -3,6 +3,7 @@ node_modules/
 work/
 .expo/
 dist/
+dist2/
 web-build/
 expo-env.d.ts
 .kotlin/
@@ -23,6 +24,7 @@ expo-env.d.ts
 !.env.example
 demo-access.local.txt
 credentials.json
+.data/
 
 # Local logs and metadata
 .metro-health-check*

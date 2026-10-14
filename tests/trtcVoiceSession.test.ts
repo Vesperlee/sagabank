@@ -19,14 +19,16 @@ function fixture(overrides: Partial<VoiceSessionOptions> = {}) {
       close: async () => { calls.push('close'); },
     },
     request: async (path, body) => {
-      assert.equal(path, '/api/trtc-session', 'voice must only request transcription sessions');
+      assert.ok(['/api/trtc-session', '/api/tts'].includes(path));
       const action = (body as { action?: string }).action;
       calls.push(action ?? path);
+      if (path === '/api/tts') return { audio: 'mp3-base64', mimeType: 'audio/mpeg' };
       if (action === 'credentials') return { token: 'credentials', userSig: 'sig', userId: 'user', botId: 'bot', roomId: 'room', sdkAppId: 1 };
       if (action === 'start') return { token: 'task' };
       return { stopped: true };
     },
     onState: state => states.push(state),
+    playback: { prepare: async () => { calls.push('prepare-audio'); }, play: async () => { calls.push('play'); }, close: () => { calls.push('close-audio'); } },
     onTurn: async text => { calls.push('chat'); turns.push(text); return 'Your balance is SGD 80,000.'; },
     onDraft: text => drafts.push(text),
     ...overrides,
@@ -52,11 +54,13 @@ test('dictation stays editable and never invokes the assistant', async () => {
   await f.session.stop(true);
   assert.deepEqual(f.drafts, ['Open my cards. Please']);
   assert.deepEqual(f.turns, []);
+  assert.ok(!f.calls.includes('/api/tts'));
+  assert.ok(!f.calls.includes('prepare-audio'));
   assert.ok(f.calls.includes('close'));
   assert.ok(f.calls.includes('stop'));
 });
 
-test('live turns mute before chat, deduplicate finals and resume after text replies without TTS', async () => {
+test('live turns mute before chat, deduplicate finals and resume after speech playback', async () => {
   const f = fixture();
   await f.session.start();
   f.caption('What is', false);
@@ -68,6 +72,9 @@ test('live turns mute before chat, deduplicate finals and resume after text repl
   assert.equal(f.states.at(-1)?.phase, 'listening');
   assert.ok(f.calls.indexOf('mute:true') < f.calls.indexOf('chat'));
   assert.ok(f.calls.indexOf('chat') < f.calls.lastIndexOf('mute:false'));
+  assert.ok(f.calls.indexOf('chat') < f.calls.indexOf('/api/tts'));
+  assert.ok(f.calls.indexOf('/api/tts') < f.calls.indexOf('play'));
+  assert.ok(f.calls.indexOf('play') < f.calls.lastIndexOf('mute:false'));
   f.caption('Open my cards', true, '2');
   await tick();
   assert.deepEqual(f.turns, ['What is my balance?', 'Open my cards']);
@@ -127,4 +134,48 @@ test('failed chat ends the voice session cleanly', async () => {
   assert.equal(f.states.at(-1)?.phase, 'idle');
   assert.equal(f.states.at(-1)?.error, 'Chat unavailable');
   await f.session.stop();
+});
+
+test('microphone stays muted during playback and stop cancels it', async () => {
+  const playing = deferred<void>();
+  let signal: AbortSignal | undefined;
+  let closed = false;
+  const f = fixture({ playback: { prepare: async () => {}, play: async (_audio, s) => { signal = s; return playing.promise; }, close: () => { closed = true; } } });
+  await f.session.start(); f.caption('Hello'); await tick();
+  assert.equal(f.states.at(-1)?.phase, 'speaking');
+  assert.equal(f.calls.filter(c => c === 'mute:false').length, 1);
+  f.caption('Echoed reply', true, 'echo');
+  assert.deepEqual(f.turns, ['Hello']);
+  await f.session.stop();
+  assert.equal(signal?.aborted, true);
+  assert.equal(closed, true);
+  playing.resolve(); await tick();
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+  assert.equal(f.calls.filter(c => c === 'mute:false').length, 1);
+});
+
+test('cancel during speech generation discards late audio', async () => {
+  const generation = deferred<Record<string, unknown>>();
+  let speechSignal: AbortSignal | undefined;
+  const f = fixture({ request: async (path, body, signal) => {
+    if (path === '/api/tts') { speechSignal = signal; return generation.promise; }
+    const action = (body as { action: string }).action;
+    if (action === 'credentials') return { token: 'creds', userSig: 'sig', userId: 'user', roomId: 'room' };
+    return { token: 'task' };
+  } });
+  await f.session.start(); f.caption('Hello'); await tick();
+  await f.session.stop();
+  assert.equal(speechSignal?.aborted, true);
+  generation.resolve({ audio: 'late', mimeType: 'audio/mpeg' }); await tick();
+  assert.ok(!f.calls.includes('play'));
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+});
+
+test('speech failure stops voice with a readable error while preserving the chat turn', async () => {
+  const f = fixture({ playback: { prepare: async () => {}, play: async () => { throw new Error('Audio unavailable; read your reply in chat.'); }, close: () => {} } });
+  await f.session.start(); f.caption('Hello'); await tick(); await tick();
+  assert.deepEqual(f.turns, ['Hello']);
+  assert.equal(f.states.at(-1)?.phase, 'idle');
+  assert.match(f.states.at(-1)?.error ?? '', /read your reply/);
+  assert.ok(f.calls.includes('stop'));
 });
