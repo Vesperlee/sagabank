@@ -67,22 +67,8 @@ export class AuthGateway {
 
   // ── Password login ───────────────────────────────────────────────────
 
-  async loginPassword(req: { userId: string; password: string }): Promise<AuthResult> {
-    const { userId, password } = req;
-    if (!userId || !password) return { ok: false, reason: 'invalid_request' };
-
-    const user = await this.users.get(userId);
-
-    // If account is frozen, block all login attempts.
-    if (user?.frozen) {
-      return { ok: false, reason: 'account_frozen' };
-    }
-
-    // Rate limit check (short-term exponential backoff before freeze)
-    const lockMs = this.rateLimiter.checkLock(userId);
-    if (lockMs > 0) {
-      return { ok: false, reason: 'rate_limited', retryAfterMs: lockMs };
-    }
+  async loginPassword(req: { userId, password }.isRequired?.(): Promise<AuthResult> { // placeholder
+  // — replaced below —
 
     if (!user) {
       this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
