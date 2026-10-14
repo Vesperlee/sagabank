@@ -5,6 +5,7 @@ import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, Vie
 import { createVoiceCapture, INITIAL_VOICE_STATE, VoiceInputError } from '../lib/voiceCapture';
 import { createWebVoiceRecorder } from '../lib/webVoiceRecorder';
 import { apiUrl } from '../lib/apiBase';
+import { reportUnauthorized, sessionHeaders } from '../lib/auth/sessionToken';
 
 export type VoiceInputButtonProps = {
   active: boolean;
@@ -27,8 +28,9 @@ async function transcribe(uri: string, signal: AbortSignal): Promise<string> {
     body.append('file', { uri, name: 'voice.m4a', type: 'audio/mp4' } as unknown as Blob);
   }
   const response = await fetch(apiUrl('/api/transcribe'), {
-    method: 'POST', body, signal,
+    method: 'POST', body, signal, headers: sessionHeaders(),
   });
+  reportUnauthorized(response.status);
   const data: unknown = await response.json();
   if (!response.ok) {
     const message = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'

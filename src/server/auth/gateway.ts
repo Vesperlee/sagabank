@@ -14,15 +14,16 @@
  * that was verified at login.
  */
 import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
+import { SIGNATURE_ALGORITHMS } from '../../lib/biometric/protocol';
 import {
   DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, hashPassword, safeEqual,
-  type RateLimitConfig, type RateLimitStore, type SessionStore, type UserStore,
+  type LoginChallengeStore, type RateLimitConfig, type RateLimitStore, type SessionStore, type UserStore,
 } from './stores';
 
 export type AuthFailure =
   | 'invalid_request' | 'user_not_found' | 'wrong_password'
   | 'rate_limited' | 'biometric_not_enrolled' | 'biometric_verification_failed'
-  | 'session_invalid' | 'session_expired' | 'internal_error';
+  | 'session_invalid' | 'session_expired' | 'invalid_public_key' | 'internal_error';
 
 export type AuthSuccess = { ok: true; token: string; userId: string; displayName: string; expiresAt: number };
 export type AuthResult = AuthSuccess | { ok: false; reason: AuthFailure; retryAfterMs?: number };
@@ -30,6 +31,7 @@ export type AuthResult = AuthSuccess | { ok: false; reason: AuthFailure; retryAf
 export type AuthGatewayOptions = {
   users: UserStore;
   sessions: SessionStore;
+  loginChallenges: LoginChallengeStore;
   rateLimiter: RateLimitStore;
   rateLimitConfig?: RateLimitConfig;
   sessionTtlMs?: number;
@@ -37,10 +39,12 @@ export type AuthGatewayOptions = {
 };
 
 const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const LOGIN_CHALLENGE_TTL_MS = 60_000; // 1 minute
 
 export class AuthGateway {
   private users: UserStore;
   private sessions: SessionStore;
+  private loginChallenges: LoginChallengeStore;
   private rateLimiter: RateLimitStore;
   private rateLimitConfig: RateLimitConfig;
   private sessionTtlMs: number;
@@ -49,6 +53,7 @@ export class AuthGateway {
   constructor(opts: AuthGatewayOptions) {
     this.users = opts.users;
     this.sessions = opts.sessions;
+    this.loginChallenges = opts.loginChallenges;
     this.rateLimiter = opts.rateLimiter;
     this.rateLimitConfig = opts.rateLimitConfig ?? DEFAULT_RATE_LIMIT;
     this.sessionTtlMs = opts.sessionTtlMs ?? SESSION_TTL_MS;
@@ -117,6 +122,14 @@ export class AuthGateway {
       return { ok: false, reason: 'biometric_not_enrolled' };
     }
 
+    // The challenge must be one this server issued, unexpired and unused.
+    // take() removes it, so a captured signature can never be replayed.
+    const issued = await this.loginChallenges.take(challenge);
+    if (!issued || this.now() >= issued.expiresAt) {
+      this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      return { ok: false, reason: 'biometric_verification_failed' };
+    }
+
     // Verify the signature against the enrolled public key
     try {
       const spkiDer = Buffer.from(user.biometricPublicKey, 'base64');
@@ -153,15 +166,21 @@ export class AuthGateway {
   /**
    * Issue a fresh challenge for biometric login.
    * The challenge is a random nonce that the device signs with its private key.
+   * It is stored so loginBiometric accepts it once, before it expires.
    */
-  issueBiometricChallenge(): { challenge: string; expiresAt: number } {
+  async issueBiometricChallenge(): Promise<{ challenge: string; expiresAt: number }> {
     const challenge = randomBytes(32).toString('base64url');
-    const expiresAt = this.now() + 60_000; // 1 minute
+    const expiresAt = this.now() + LOGIN_CHALLENGE_TTL_MS;
+    await this.loginChallenges.put({ challenge, expiresAt });
     return { challenge, expiresAt };
   }
 
   // ── Enroll biometric public key for login ───────────────────────────
 
+  /**
+   * `userId` must come from a verified session (see auth/http.ts), never
+   * from the request body: otherwise anyone could enroll a key for anyone.
+   */
   async enrollBiometric(req: {
     userId: string;
     publicKey: string;
@@ -169,6 +188,12 @@ export class AuthGateway {
   }): Promise<{ ok: true } | { ok: false; reason: AuthFailure }> {
     const { userId, publicKey, algorithm } = req;
     if (!userId || !publicKey || !algorithm) return { ok: false, reason: 'invalid_request' };
+    if (!(SIGNATURE_ALGORITHMS as readonly string[]).includes(algorithm)) return { ok: false, reason: 'invalid_request' };
+    try {
+      createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' });
+    } catch {
+      return { ok: false, reason: 'invalid_public_key' };
+    }
 
     const user = await this.users.get(userId);
     if (!user) return { ok: false, reason: 'user_not_found' };
@@ -181,30 +206,32 @@ export class AuthGateway {
 
   // ── Session verification ────────────────────────────────────────────
 
-  verifySession(token: string): { ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure } {
+  async verifySession(token: string): Promise<{ ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure }> {
     if (!token) return { ok: false, reason: 'session_invalid' };
-    const session = this.sessions.get(token);
+    const session = await this.sessions.get(token);
     if (!session) return { ok: false, reason: 'session_invalid' };
     if (this.now() >= session.expiresAt) {
-      this.sessions.delete(token);
+      await this.sessions.delete(token);
       return { ok: false, reason: 'session_expired' };
     }
-    return { ok: true, userId: session.userId, displayName: session.userId };
+    const user = await this.users.get(session.userId);
+    if (!user) return { ok: false, reason: 'session_invalid' };
+    return { ok: true, userId: session.userId, displayName: user.displayName };
   }
 
   // ── Logout ───────────────────────────────────────────────────────────
 
-  logout(token: string): void {
-    this.sessions.delete(token);
+  async logout(token: string): Promise<void> {
+    if (token) await this.sessions.delete(token);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────
 
-  private issueSession(userId: string, displayName: string): AuthSuccess {
+  private async issueSession(userId: string, displayName: string): Promise<AuthSuccess> {
     const now = this.now();
     const token = generateSessionToken();
     const expiresAt = now + this.sessionTtlMs;
-    this.sessions.put({ token, userId, issuedAt: now, expiresAt });
+    await this.sessions.put({ token, userId, issuedAt: now, expiresAt });
     return { ok: true, token, userId, displayName, expiresAt };
   }
 }

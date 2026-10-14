@@ -6,10 +6,13 @@
  *  UserStore      registered users (userId, passwordHash, displayName,
  *                 biometricPublicKey if enrolled for fingerprint login).
  *  SessionStore   short-lived session tokens with expiry, bound to userId.
+ *  LoginChallengeStore  single-use fingerprint-login challenges.
  *  RateLimitStore per-identifier attempt tracking with exponential backoff.
  *
- * All stores default to in-memory implementations (suitable for a single
- * server process).  A production deployment would swap these for a database.
+ * The in-memory implementations here suit a single server process.  With
+ * Upstash configured, users, sessions and login challenges use Redis instead
+ * (./redisStores.ts), so they are shared by every EAS Hosting instance.  The
+ * rate limiter stays in memory (per instance).
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -91,11 +94,9 @@ export class MemoryUserStore implements UserStore {
 // ── Session store ────────────────────────────────────────────────────────
 
 export interface SessionStore {
-  put(record: SessionRecord): void;
-  get(token: string): SessionRecord | null;
-  delete(token: string): void;
-  /** Delete all sessions for a user (logout everywhere). */
-  deleteAllForUser(userId: string): void;
+  put(record: SessionRecord): Promise<void>;
+  get(token: string): Promise<SessionRecord | null>;
+  delete(token: string): Promise<void>;
 }
 
 export class MemorySessionStore implements SessionStore {
@@ -109,25 +110,53 @@ export class MemorySessionStore implements SessionStore {
     }
   }
 
-  put(record: SessionRecord) {
+  async put(record: SessionRecord) {
     this.sweep();
     this.sessions.set(record.token, { ...record });
   }
 
-  get(token: string) {
+  async get(token: string) {
     this.sweep();
     const s = this.sessions.get(token);
     return s ? { ...s } : null;
   }
 
-  delete(token: string) {
+  async delete(token: string) {
     this.sessions.delete(token);
   }
+}
 
-  deleteAllForUser(userId: string) {
-    for (const [token, s] of this.sessions) {
-      if (s.userId === userId) this.sessions.delete(token);
+// ── Login challenge store ────────────────────────────────────────────────
+
+/** A fingerprint-login challenge issued by the server. */
+export type LoginChallengeRecord = { challenge: string; expiresAt: number };
+
+/**
+ * Issued fingerprint-login challenges.  `take` is single use: it returns the
+ * record and removes it in one step, so a signed challenge can never be
+ * replayed.
+ */
+export interface LoginChallengeStore {
+  put(record: LoginChallengeRecord): Promise<void>;
+  take(challenge: string): Promise<LoginChallengeRecord | null>;
+}
+
+export class MemoryLoginChallengeStore implements LoginChallengeStore {
+  private challenges = new Map<string, LoginChallengeRecord>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  async put(record: LoginChallengeRecord) {
+    const t = this.now();
+    for (const [key, c] of this.challenges) {
+      if (c.expiresAt < t) this.challenges.delete(key);
     }
+    this.challenges.set(record.challenge, { ...record });
+  }
+
+  async take(challenge: string) {
+    const record = this.challenges.get(challenge);
+    this.challenges.delete(challenge);
+    return record ? { ...record } : null;
   }
 }
 

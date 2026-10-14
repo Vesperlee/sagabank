@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { getTencentConfig } from './tencentSig';
 import { transcribeAudio } from './tencentAsr';
+import { authenticateRequest, type Authenticated } from './auth/http';
 
 type TranscribeFn = typeof transcribeAudio;
 
@@ -10,6 +11,8 @@ type HandlerOptions = {
   /** Override the transcribe function (for testing). */
   transcribe?: TranscribeFn;
   appOrigin?: () => string | undefined;
+  /** Resolves the signed-in user; defaults to the X-Session-Token check. */
+  authenticate?: (request: Request) => Promise<Authenticated | null>;
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
@@ -71,6 +74,7 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
   const getConfig = options.config ?? getTencentConfig;
   const transcribe = options.transcribe ?? transcribeAudio;
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
+  const authenticate = options.authenticate ?? authenticateRequest;
   let windowStart = now();
   let requests = 0;
   let active = 0;
@@ -83,6 +87,14 @@ export function createTranscriptionHandler(options: HandlerOptions = {}) {
     const allowedOrigin = appOrigin()?.trim() || (host ? `https://${host}` : url.origin);
     const isExpoApp = origin ? /https:\/\/[a-z0-9-]+\.expo\.app$/.test(origin) : false;
     if (origin && origin !== allowedOrigin && !isExpoApp) return json({ error: 'Please record from the banking app.' }, 403);
+    // Paid provider calls are for signed-in users only.
+    let auth: Authenticated | null;
+    try {
+      auth = await authenticate(request);
+    } catch {
+      return json({ error: 'Your sign-in could not be checked. Please try again shortly.' }, 503);
+    }
+    if (!auth) return json({ error: 'Please log in again.' }, 401);
     const contentType = request.headers.get('content-type') ?? '';
     if (contentType.split(';')[0].trim().toLowerCase() !== 'multipart/form-data') {
       return json({ error: 'Send the recording as a multipart audio file.' }, 415);

@@ -22,6 +22,7 @@ import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
 import LiveSpeechButton from './LiveSpeechButton';
 import { apiUrl } from '../lib/apiBase';
+import { reportUnauthorized, sessionHeaders } from '../lib/auth/sessionToken';
 
 export type ChatModalProps = {
   visible: boolean;
@@ -166,10 +167,12 @@ export default function ChatModal({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...sessionHeaders(),
         },
         body: JSON.stringify(request),
         signal: controller.signal,
       });
+      reportUnauthorized(response.status);
       const data: unknown = await response.json();
       if (!response.ok) {
         failure = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'

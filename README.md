@@ -2,6 +2,8 @@
 
 A minimal, functional React Native banking demo inspired by the supplied DPS reference. One TypeScript codebase runs on web, Android, and iOS using Expo SDK 57.
 
+Developer documentation (architecture, critical-action pipeline, API and module reference, known issues) is in [`docs/`](docs/README.md).
+
 The hosted demo is at [digibank-vesperlee-luna.expo.app](https://digibank-vesperlee-luna.expo.app). Pushes to `main` automatically build and deploy the web app and API routes to production through `.github/workflows/deploy.yml`. Open **Ask digi** to chat; the deployed server needs the NanoGPT configuration described below.
 
 ## Run the demo

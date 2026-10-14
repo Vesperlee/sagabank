@@ -63,7 +63,7 @@ test('chatbot, planner and validator code has no path to the ledger', () => {
   for (const file of chatSide) assert.doesNotMatch(code(read(file)), forbidden, file);
 });
 
-test('only the approval screen, Transfer screen and reset action use the ledger', () => {
+test('only the approval screen, Transfer and Recurring transfer screens and reset action use the ledger', () => {
   const users = walk('src').filter(f => /useLedger\(/.test(read(f)) && !f.endsWith('BankContext.tsx')).map(f => f.split(path.sep).join('/')).sort();
-  assert.deepEqual(users, ['src/components/ActionApprovalModal.tsx', 'src/components/BankApp.tsx', 'src/components/TransferModal.tsx']);
+  assert.deepEqual(users, ['src/components/ActionApprovalModal.tsx', 'src/components/BankApp.tsx', 'src/components/RecurringTransferModal.tsx', 'src/components/TransferModal.tsx']);
 });

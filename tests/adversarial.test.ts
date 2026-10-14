@@ -31,7 +31,7 @@ const endpoint = 'http://localhost:8081/api/chat';
 const validInput = { messages: [{ role: 'user', content: 'What is my demo balance?' }], balanceCents: 123456 };
 
 function createChatHandler(options: Parameters<typeof configureChatHandler>[0]) {
-  return configureChatHandler({ appOrigin: () => undefined, ...options });
+  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), ...options });
 }
 
 function request(input: unknown = validInput, init: RequestInit = {}) {

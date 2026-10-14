@@ -1,9 +1,16 @@
+import { authenticateRequest } from '../../server/auth/http';
 import { getTencentConfig } from '../../server/tencentSig';
 import { synthesizeLongSpeech } from '../../server/tencentTts';
+
+// A small per-process budget, like /api/chat and /api/transcribe.
+const MAX_REQUESTS_PER_MINUTE = 20;
+let windowStart = Date.now();
+let requests = 0;
 
 /**
  * POST /api/tts
  *
+ * Requires X-Session-Token (paid Tencent usage).
  * Body: { text: string }
  * Response: { audio: string[] }  (array of base64-encoded MP3 chunks)
  *
@@ -14,6 +21,19 @@ export const POST = async function POST(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
     return Response.json({ error: 'Use POST.' }, { status: 405, headers: { Allow: 'POST' } });
   }
+
+  try {
+    if (!(await authenticateRequest(request))) {
+      return Response.json({ error: 'Please log in again.' }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
+    }
+  } catch {
+    return Response.json({ error: 'Your sign-in could not be checked. Please try again shortly.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (Date.now() - windowStart >= 60_000) { requests = 0; windowStart = Date.now(); }
+  if (requests >= MAX_REQUESTS_PER_MINUTE) {
+    return Response.json({ error: 'Speech is busy. Please wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
+  }
+  requests += 1;
 
   const config = getTencentConfig();
   if (!config || !config.secretId || !config.cloudSecretKey) {

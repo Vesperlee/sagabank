@@ -289,7 +289,7 @@ function RecurringSession({ visible, onClose, balanceCents }: RecurringTransferM
               <>
                 <Text style={styles.intro}>One last look before you set this up.</Text>
                 <View style={styles.reviewAmount}>
-                  <Text style={styles.muted}>You're scheduling</Text>
+                  <Text style={styles.muted}>You&apos;re scheduling</Text>
                   <Text style={styles.largeAmount}><Text style={styles.largeCurrency}>SGD </Text>{formatMoney(reviewed.amountCents)}</Text>
                   <Text style={styles.freqLabel}>{RECURRENCE_LABELS[reviewed.recurrence]} · starting {reviewed.nextDate}</Text>
                 </View>

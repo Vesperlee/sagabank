@@ -21,6 +21,7 @@ function handler(options: Parameters<typeof configureTranscriptionHandler>[0] = 
   return configureTranscriptionHandler({
     config: () => testConfig,
     appOrigin: () => undefined,
+    authenticate: async () => ({ userId: 'demo-user' }),
     transcribe: async () => ({ text: 'Open my cards.' }),
     ...options,
   });

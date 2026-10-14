@@ -1,5 +1,11 @@
+import { authenticateRequest } from '../../server/auth/http';
 import { getTencentConfig } from '../../server/tencentSig';
 import { genAsrSignature } from '../../server/tencentAsr';
+
+// A small per-process budget, like /api/chat and /api/transcribe.
+const MAX_REQUESTS_PER_MINUTE = 10;
+let windowStart = Date.now();
+let requests = 0;
 
 /**
  * POST /api/trtc-sig
@@ -9,6 +15,8 @@ import { genAsrSignature } from '../../server/tencentAsr';
  *
  * The client receives: sdkAppId, secretId, timestamp, expired, signature,
  * voiceId. The SecretKey never leaves the server.
+ *
+ * Requires X-Session-Token (paid Tencent usage).
  *
  * Response: {
  *   sdkAppId: string,
@@ -23,6 +31,19 @@ export const POST = async function POST(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
     return Response.json({ error: 'Use POST.' }, { status: 405, headers: { Allow: 'POST' } });
   }
+
+  try {
+    if (!(await authenticateRequest(request))) {
+      return Response.json({ error: 'Please log in again.' }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
+    }
+  } catch {
+    return Response.json({ error: 'Your sign-in could not be checked. Please try again shortly.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (Date.now() - windowStart >= 60_000) { requests = 0; windowStart = Date.now(); }
+  if (requests >= MAX_REQUESTS_PER_MINUTE) {
+    return Response.json({ error: 'Voice is busy. Please wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
+  }
+  requests += 1;
 
   const config = getTencentConfig();
   if (!config || !config.secretId || !config.cloudSecretKey) {

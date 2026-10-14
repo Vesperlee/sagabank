@@ -69,7 +69,7 @@ async function withLogs<T>(fn: () => Promise<T>) {
 
 async function send(content: string, planner: () => Response, validator?: () => Response) {
   const { fetch, state } = providers(planner, validator);
-  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, fetch });
+  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch });
   const { result, events } = await withLogs(async () => {
     const res = await handler(chatRequest(content));
     return { status: res.status, body: await res.json() };
@@ -131,7 +131,7 @@ test('clean transfer "transfer 10 to alex" → verified and offered for approval
   assert.ok(r.events.some(e => e.event === 'validator_verified'));
   assert.equal('signal' in r.state.validatorBodies[0], false);
   assert.deepEqual(r.state.validatorBodies[0].response_format, { type: 'json_object' }, 'json_schema mode returns a zero-filled template on GLM-5.3');
-  assert.equal((r.state.validatorBodies[0].messages as { content: string }[])[1].content, '<user_input>transfer 10 to alex</user_input>');
+  assert.match((r.state.validatorBodies[0].messages as { content: string }[])[1].content, /^<user_input>transfer 10 to alex<\/user_input>\n\nCURRENT DATE \(supplied by the app\): \d{4}-\d{2}-\d{2}$/);
 });
 
 test('deliberate amount mismatch → outcome "mismatch" on amountCents, distinct message and log', async () => {
@@ -197,4 +197,53 @@ test('VALIDATOR_DEBUG logs the raw response, with account numbers redacted', asy
   assert.ok(call);
   assert.match(String(call.rawResponse), /"recipient":"Alex Tan"/);
   assert.doesNotMatch(String(call.rawResponse), /025183746/);
+});
+
+// ── 3. Multi-turn requests and dates ──────────────────────────────────
+
+/** Runs one chat turn with a fixed clock, recording the planner and validator request bodies. */
+async function converse(messages: { role: 'user' | 'assistant'; content: string }[], planner: () => Response, validator: () => Response, nowMs: number) {
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? '{}')));
+    return bodies.length === 1 ? planner() : validator();
+  }) as typeof globalThis.fetch;
+  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch, now: () => nowMs });
+  const res = await handler(new Request('http://localhost:8081/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: JSON.stringify({ messages, balanceCents: 8_000_000 }),
+  }));
+  const userContent = (body: Record<string, unknown> | undefined) => ((body?.messages ?? []) as { content: string }[]).at(-1)?.content ?? '';
+  return { status: res.status, body: await res.json(), calls: bodies.length, planner: userContent(bodies[0]), validator: userContent(bodies[1]) };
+}
+
+const alexFollowUp = [
+  { role: 'user' as const, content: 'Send money to Alex Tan' },
+  { role: 'assistant' as const, content: 'How much would you like to send to Alex Tan?' },
+  { role: 'user' as const, content: '10' },
+];
+
+test('a short answer to the assistant\'s question stays in scope and the validator sees the earlier turns', async () => {
+  const r = await converse(alexFollowUp, plannerTransfer('10.00'), () => validatorReply(cleanInterpretation), Date.now());
+  assert.equal(r.status, 200);
+  assert.equal(r.body.validation.outcome, 'verified');
+  assert.match(r.validator, /Earlier conversation \(context only\):\nUser: Send money to Alex Tan\nAssistant: How much would you like to send to Alex Tan\?\n\nLatest user message:\n10<\/user_input>/);
+});
+
+test('an off-topic message after a plain answer is still out of scope', async () => {
+  const r = await converse([
+    { role: 'user', content: 'What is my balance?' },
+    { role: 'assistant', content: 'Your demo balance is SGD 80,000.00.' },
+    { role: 'user', content: 'tell me a joke' },
+  ], () => { throw new Error('planner must not be called'); }, () => { throw new Error('validator must not be called'); }, Date.now());
+  assert.equal(r.body.category, 'out_of_scope');
+  assert.equal(r.calls, 0);
+});
+
+test('planner and validator get the same Singapore date, even when UTC is still on the previous day', async () => {
+  // 20:00 UTC on 14 Oct is 04:00 on 15 Oct in Singapore.
+  const r = await converse(alexFollowUp, plannerTransfer('10.00'), () => validatorReply(cleanInterpretation), Date.parse('2026-10-14T20:00:00Z'));
+  assert.match(r.planner, /Today's date in Singapore is 2026-10-15\./);
+  assert.match(r.validator, /CURRENT DATE \(supplied by the app\): 2026-10-15$/);
 });

@@ -16,6 +16,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   describeAuthFailure, enrollBiometricLogin, getBiometricChallenge, loginWithBiometric, loginWithPassword, logout, verifySession,
 } from '../lib/auth/authClient';
+import { setSessionToken, setUnauthorizedHandler } from '../lib/auth/sessionToken';
 import { createWebCryptoMockSigner } from '../lib/biometric/webCryptoMockSigner';
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
@@ -130,6 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const result = await verifySession(stored.token);
       if (!active) return;
       if (result.ok) {
+        setSessionToken(stored.token);
         setToken(stored.token);
         setUserId(result.userId);
         setDisplayName(result.displayName);
@@ -145,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (uid: string, password: string): Promise<{ ok: boolean; error?: string }> => {
     const result = await loginWithPassword(uid, password);
     if (result.ok) {
+      setSessionToken(result.token);
       setToken(result.token);
       setUserId(result.userId);
       setDisplayName(result.displayName);
@@ -174,7 +177,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const key = await signer.enroll();
       const result = await enrollBiometricLogin({
-        userId,
         publicKey: key.publicKey,
         algorithm: key.algorithm,
       });
@@ -223,6 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       algorithm: signer.algorithm,
     });
     if (loginResult.ok) {
+      setSessionToken(loginResult.token);
       setToken(loginResult.token);
       setUserId(loginResult.userId);
       setDisplayName(loginResult.displayName);
@@ -233,16 +236,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { ok: false, error: describeAuthFailure(loginResult.reason) };
   }, []);
 
-  const logoutFn = useCallback(async (): Promise<void> => {
-    if (token) {
-      await logout(token);
-    }
+  /** Forget the session locally (the server side is already gone or being deleted). */
+  const endSession = useCallback(async (): Promise<void> => {
+    setSessionToken(null);
     setToken(null);
     setUserId(null);
     setDisplayName(null);
     setStatus('unauthenticated');
     await clearStoredSession();
-  }, [token]);
+  }, []);
+
+  const logoutFn = useCallback(async (): Promise<void> => {
+    if (token) {
+      await logout(token);
+    }
+    await endSession();
+  }, [token, endSession]);
+
+  // Any server route answering 401 means the session expired or was revoked.
+  useEffect(() => {
+    setUnauthorizedHandler(() => { void endSession(); });
+    return () => setUnauthorizedHandler(null);
+  }, [endSession]);
 
   return (
     <AuthContext.Provider value={{ status, userId, displayName, token, login, loginWithFingerprint, enrollBiometric, logout: logoutFn }}>

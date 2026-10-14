@@ -50,7 +50,7 @@ export type RedisStoreOptions = {
 };
 
 /** Wraps every Redis call: timeout + uniform failure. */
-function guard(timeoutMs: number) {
+export function guard(timeoutMs: number) {
   return async function call<T>(op: () => Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -69,7 +69,7 @@ function guard(timeoutMs: number) {
   };
 }
 
-function parseJson<T>(value: unknown): T | null {
+export function parseJson<T>(value: unknown): T | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') throw new StoreUnavailableError('Biometric store returned an unexpected value.');
   try {

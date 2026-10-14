@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl } from './apiBase';
+import { reportUnauthorized, sessionHeaders } from './auth/sessionToken';
 
 export type LiveSpeechState = 'idle' | 'listening' | 'processing';
 
@@ -294,7 +295,8 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
   const fetchCreds = useCallback(async (): Promise<TencentCreds | null> => {
     // Always fetch fresh — the signature has a 1-minute expiry
     try {
-      const res = await fetch(apiUrl('/api/trtc-sig'), { method: 'POST' });
+      const res = await fetch(apiUrl('/api/trtc-sig'), { method: 'POST', headers: sessionHeaders() });
+      reportUnauthorized(res.status);
       if (!res.ok) return null;
       const body = await res.json() as TencentCreds;
       if (!body?.sdkAppId || !body?.signature) return null;
@@ -400,9 +402,10 @@ export function useTencentLiveSpeech({ onFinalTranscript, lang = 'en-US' }: Opti
     try {
       const res = await fetch(apiUrl('/api/tts'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...sessionHeaders() },
         body: JSON.stringify({ text: clean }),
       });
+      reportUnauthorized(res.status);
 
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({ error: 'TTS failed' }));

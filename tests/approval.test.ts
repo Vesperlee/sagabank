@@ -20,8 +20,8 @@ function fixture() {
     // Stands in for the ledger (BankContext.commitWithReceipt).
     commit: async (action) => {
       mutations++;
-      if (action.type === 'prepare_transfer') balance -= action.transfer.amountCents;
-      else frozen = action.frozen;
+      if (action.type === 'prepare_transfer' || action.type === 'prepare_recurring_transfer') balance -= action.transfer.amountCents;
+      else if (action.type === 'prepare_card_change') frozen = action.frozen;
       return true;
     },
   });
