@@ -100,11 +100,11 @@ export class MemoryUserStore implements UserStore {
 // -- Session store ---------------------------------------------------------
 
 export interface SessionStore {
-  put(record: SessionRecord): void;
-  get(token: string): SessionRecord | null;
-  delete(token: string): void;
+  put(record: SessionRecord): Promise<void>;
+  get(token: string): Promise<SessionRecord | null>;
+  delete(token: string): Promise<void>;
   /** Delete all sessions for a user (logout everywhere). */
-  deleteAllForUser(userId: string): void;
+  deleteAllForUser(userId: string): Promise<void>;
 }
 
 export class MemorySessionStore implements SessionStore {
@@ -118,22 +118,22 @@ export class MemorySessionStore implements SessionStore {
     }
   }
 
-  put(record: SessionRecord) {
+  async put(record: SessionRecord) {
     this.sweep();
     this.sessions.set(record.token, { ...record });
   }
 
-  get(token: string) {
+  async get(token: string) {
     this.sweep();
     const s = this.sessions.get(token);
     return s ? { ...s } : null;
   }
 
-  delete(token: string) {
+  async delete(token: string) {
     this.sessions.delete(token);
   }
 
-  deleteAllForUser(userId: string) {
+  async deleteAllForUser(userId: string) {
     for (const [token, s] of this.sessions) {
       if (s.userId === userId) this.sessions.delete(token);
     }
@@ -217,21 +217,21 @@ export const VERIFICATION_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const MAX_VERIFICATION_ATTEMPTS = 3;
 
 export interface VerificationCodeStore {
-  put(record: VerificationCodeRecord): void;
-  get(userId: string): VerificationCodeRecord | null;
-  delete(userId: string): void;
-  incrementAttempt(userId: string): void;
+  put(record: VerificationCodeRecord): Promise<void>;
+  get(userId: string): Promise<VerificationCodeRecord | null>;
+  delete(userId: string): Promise<void>;
+  incrementAttempt(userId: string): Promise<void>;
 }
 
 export class MemoryVerificationCodeStore implements VerificationCodeStore {
   private codes = new Map<string, VerificationCodeRecord>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  put(record: VerificationCodeRecord) {
+  async put(record: VerificationCodeRecord) {
     this.codes.set(record.userId, { ...record });
   }
 
-  get(userId: string) {
+  async get(userId: string) {
     const r = this.codes.get(userId);
     if (!r) return null;
     if (this.now() >= r.expiresAt) {
@@ -241,11 +241,11 @@ export class MemoryVerificationCodeStore implements VerificationCodeStore {
     return { ...r };
   }
 
-  delete(userId: string) {
+  async delete(userId: string) {
     this.codes.delete(userId);
   }
 
-  incrementAttempt(userId: string) {
+  async incrementAttempt(userId: string) {
     const r = this.codes.get(userId);
     if (r) {
       r.attempts++;

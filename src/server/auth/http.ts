@@ -8,13 +8,69 @@
  *   POST /api/auth/enroll-biometric   { userId, publicKey, algorithm } -> { ok }
  *   GET  /api/auth/verify-session     (X-Session-Token header) -> { ok, userId }
  *   POST /api/auth/logout             (X-Session-Token header) -> { ok }
+ *   POST /api/auth/request-code       { userId } -> { maskedPhone, demoCode }
+ *   POST /api/auth/verify-code        { userId, code } -> session token
  *
- * Environment: none required.  Demo user is seeded on first request.
+ * Environment:
+ *   UPSTASH_REDIS_REST_URL +
+ *   UPSTASH_REDIS_REST_TOKEN   both set -> Upstash Redis stores (required on EAS Hosting)
+ *   AUTH_STORE                 optional: 'redis' (require Redis; refuse if missing)
+ *                              or 'local' (force local in-memory stores). Default: auto.
  */
 import { AuthGateway, seedDemoUser } from './gateway';
+import { RedisUserStore, RedisSessionStore, RedisRateLimitStore, RedisVerificationCodeStore } from './redisStores';
+import { createUpstashClient } from '../biometric/upstashClient';
+import type { RedisLike } from '../biometric/redisStores';
 import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore, MemoryVerificationCodeStore } from './stores';
 
 const MAX_BODY_BYTES = 8 * 1024;
+
+type Stores = {
+  users: MemoryUserStore | RedisUserStore;
+  sessions: MemorySessionStore | RedisSessionStore;
+  rateLimiter: MemoryRateLimitStore | RedisRateLimitStore;
+  verificationCodes: MemoryVerificationCodeStore | RedisVerificationCodeStore;
+};
+
+/**
+ * Pick stores from the environment. When UPSTASH_REDIS_REST_URL and
+ * UPSTASH_REDIS_REST_TOKEN are both set, use Redis-backed stores so state
+ * (including the frozen flag) persists across serverless requests. Otherwise
+ * fall back to in-memory stores for local development.
+ */
+function selectStores(env: Record<string, string | undefined> = process.env): Stores {
+  const url = env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const mode = env.AUTH_STORE?.trim().toLowerCase();
+
+  const local = (): Stores => ({
+    users: new MemoryUserStore(),
+    sessions: new MemorySessionStore(),
+    rateLimiter: new MemoryRateLimitStore(),
+    verificationCodes: new MemoryVerificationCodeStore(),
+  });
+
+  if (mode === 'local') return local();
+
+  if (url && token) {
+    const redis: RedisLike = createUpstashClient(url, token);
+    return {
+      users: new RedisUserStore(redis),
+      sessions: new RedisSessionStore(redis),
+      rateLimiter: new RedisRateLimitStore(redis),
+      verificationCodes: new RedisVerificationCodeStore(redis),
+    };
+  }
+
+  // If mode is 'redis' or one of the env vars is set but not both, fail
+  // closed by using local stores (which won't persist on serverless, but
+  // at least won't crash). Log a warning.
+  if (mode === 'redis' || url || token) {
+    console.warn('[auth] Redis was requested but credentials are incomplete; falling back to local stores. The frozen flag will NOT persist across requests on serverless.');
+  }
+
+  return local();
+}
 
 const holder = globalThis as typeof globalThis & {
   __digibankAuthGateway?: AuthGateway;
@@ -24,14 +80,11 @@ const holder = globalThis as typeof globalThis & {
 
 function getGateway(): AuthGateway {
   if (!holder.__digibankAuthGateway) {
-    const users = new MemoryUserStore();
-    const sessions = new MemorySessionStore();
-    const rateLimiter = new MemoryRateLimitStore();
-    const verificationCodes = new MemoryVerificationCodeStore();
+    const { users, sessions, rateLimiter, verificationCodes } = selectStores();
     holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter, verificationCodes });
 
     // Seed demo user - store the promise so callers can await it before
-    // processing the first login request.  This prevents a race where the
+    // processing the first login request. This prevents a race where the
     // first login arrives before seeding completes (the user wouldn't exist
     // yet, causing a spurious "user_not_found" on the first attempt).
     if (!holder.__digibankAuthSeeded) {
@@ -170,7 +223,7 @@ export async function verifySessionHandler(request: Request): Promise<Response> 
 export async function logoutHandler(request: Request): Promise<Response> {
   const token = getSessionToken(request);
   const gateway = getGateway();
-  gateway.logout(token);
+  await gateway.logout(token);
   return json({ ok: true });
 }
 

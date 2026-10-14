@@ -107,9 +107,8 @@ export class RedisSessionStore implements SessionStore {
     return ms > 0 ? ms : 1;
   }
 
-  put(record: SessionRecord): void {
-    // Fire and forget - the gateway doesn't await put() for sessions.
-    this.call(() => this.redis.set(this.key(record.token), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
+  async put(record: SessionRecord): Promise<void> {
+    await this.call(() => this.redis.set(this.key(record.token), JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
   }
 
   async get(token: string): Promise<SessionRecord | null> {
@@ -117,11 +116,11 @@ export class RedisSessionStore implements SessionStore {
     return parseJson<SessionRecord>(raw);
   }
 
-  delete(token: string): void {
-    this.call(() => this.redis.del(this.key(token))).catch(() => undefined);
+  async delete(token: string): Promise<void> {
+    await this.call(() => this.redis.del(this.key(token)));
   }
 
-  deleteAllForUser(userId: string): void {
+  async deleteAllForUser(userId: string): Promise<void> {
     // Redis doesn't have an efficient "delete by field" for this key scheme.
     // Sessions auto-expire by TTL; for a full "logout everywhere" we would
     // need a reverse index. For the demo, sessions will expire on their own.
@@ -144,12 +143,14 @@ export class RedisRateLimitStore implements RateLimitStore {
 
   private key(identifier: string) { return `${this.prefix}rate:${identifier}`; }
 
-  checkLock(identifier: string): number {
-    // Synchronous in the interface, but we need async Redis.
-    // The gateway calls this before recordFailure; we return 0 and let
-    // the recordFailure check handle locking. The lock state is also
-    // checked implicitly via the user.frozen flag which persists in Redis.
-    return 0;
+  async checkLock(identifier: string): Promise<number> {
+    // Check if there's a rate limit record with a lock still active.
+    const k = this.key(identifier);
+    const raw = await this.call(() => this.redis.get(k));
+    const r = parseJson<RateLimitRecord>(raw);
+    if (!r) return 0;
+    const remaining = r.lockedUntil - this.now();
+    return remaining > 0 ? remaining : 0;
   }
 
   async recordFailure(identifier: string, config: RateLimitConfig): Promise<number> {
@@ -196,8 +197,8 @@ export class RedisVerificationCodeStore implements VerificationCodeStore {
     return ms > 0 ? ms : 1;
   }
 
-  put(record: VerificationCodeRecord): void {
-    this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
+  async put(record: VerificationCodeRecord): Promise<void> {
+    await this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
   }
 
   async get(userId: string): Promise<VerificationCodeRecord | null> {
@@ -205,27 +206,25 @@ export class RedisVerificationCodeStore implements VerificationCodeStore {
     const r = parseJson<VerificationCodeRecord>(raw);
     if (!r) return null;
     if (this.now() >= r.expiresAt) {
-      this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
+      await this.call(() => this.redis.del(this.key(userId)));
       return null;
     }
     return r;
   }
 
-  delete(userId: string): void {
-    this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
+  async delete(userId: string): Promise<void> {
+    await this.call(() => this.redis.del(this.key(userId)));
   }
 
-  incrementAttempt(userId: string): void {
+  async incrementAttempt(userId: string): Promise<void> {
     // Read-modify-write: for a demo this is fine. For high concurrency we
     // would use a Redis HINCRBY, but the verification code store interface
     // doesn't expose that level of detail.
-    this.call(async () => {
-      const raw = await this.redis.get(this.key(userId));
-      const r = parseJson<VerificationCodeRecord>(raw);
-      if (r) {
-        r.attempts++;
-        await this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) });
-      }
-    }).catch(() => undefined);
+    const raw = await this.call(() => this.redis.get(this.key(userId)));
+    const r = parseJson<VerificationCodeRecord>(raw);
+    if (r) {
+      r.attempts++;
+      await this.call(() => this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) }));
+    }
   }
 }

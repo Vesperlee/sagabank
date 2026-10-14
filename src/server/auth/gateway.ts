@@ -81,32 +81,32 @@ export class AuthGateway {
     }
 
     // Rate limit check (short-term exponential backoff before freeze)
-    const lockMs = this.rateLimiter.checkLock(userId);
+    const lockMs = await this.rateLimiter.checkLock(userId);
     if (lockMs > 0) {
       return { ok: false, reason: 'rate_limited', retryAfterMs: lockMs };
     }
 
     if (!user) {
-      this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       return { ok: false, reason: 'user_not_found' };
     }
 
     const providedHash = hashPassword(password, user.salt);
     if (!safeEqual(providedHash, user.passwordHash)) {
-      const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       // After maxAttempts (3), freeze the account and issue a verification code.
       if (lockDuration > 0) {
         user.frozen = true;
         await this.users.put(user);
-        this.sessions.deleteAllForUser(userId);
-        this.issueVerificationCode(user);
+        await this.sessions.deleteAllForUser(userId);
+        await this.issueVerificationCode(user);
         return { ok: false, reason: 'account_frozen' };
       }
       return { ok: false, reason: 'wrong_password' };
     }
 
     // Success: reset rate limiter, issue session
-    this.rateLimiter.reset(userId);
+    await this.rateLimiter.reset(userId);
     return this.issueSession(user.userId, user.displayName);
   }
 
@@ -132,13 +132,13 @@ export class AuthGateway {
     }
 
     // Rate limit check
-    const lockMs = this.rateLimiter.checkLock(userId);
+    const lockMs = await this.rateLimiter.checkLock(userId);
     if (lockMs > 0) {
       return { ok: false, reason: 'rate_limited', retryAfterMs: lockMs };
     }
 
     if (!user) {
-      this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       return { ok: false, reason: 'user_not_found' };
     }
 
@@ -164,30 +164,30 @@ export class AuthGateway {
       }
 
       if (!verified) {
-        const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+        const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
         if (lockDuration > 0) {
           user.frozen = true;
           await this.users.put(user);
-          this.sessions.deleteAllForUser(userId);
-          this.issueVerificationCode(user);
+          await this.sessions.deleteAllForUser(userId);
+          await this.issueVerificationCode(user);
           return { ok: false, reason: 'account_frozen' };
         }
         return { ok: false, reason: 'biometric_verification_failed' };
       }
     } catch {
-      const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       if (lockDuration > 0) {
         user.frozen = true;
         await this.users.put(user);
-        this.sessions.deleteAllForUser(userId);
-        this.issueVerificationCode(user);
+        await this.sessions.deleteAllForUser(userId);
+        await this.issueVerificationCode(user);
         return { ok: false, reason: 'account_frozen' };
       }
       return { ok: false, reason: 'biometric_verification_failed' };
     }
 
     // Success: reset rate limiter, issue session
-    this.rateLimiter.reset(userId);
+    await this.rateLimiter.reset(userId);
     return this.issueSession(user.userId, user.displayName);
   }
 
@@ -226,10 +226,10 @@ export class AuthGateway {
 
   async verifySession(token: string): Promise<{ ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure }> {
     if (!token) return { ok: false, reason: 'session_invalid' };
-    const session = this.sessions.get(token);
+    const session = await this.sessions.get(token);
     if (!session) return { ok: false, reason: 'session_invalid' };
     if (this.now() >= session.expiresAt) {
-      this.sessions.delete(token);
+      await this.sessions.delete(token);
       return { ok: false, reason: 'session_expired' };
     }
     // Look up the user to get the real display name (not the userId).
@@ -239,17 +239,17 @@ export class AuthGateway {
 
   // -- Logout ---------------------------------------------------------------
 
-  logout(token: string): void {
-    this.sessions.delete(token);
+  async logout(token: string): Promise<void> {
+    await this.sessions.delete(token);
   }
 
   // -- Helpers --------------------------------------------------------------
 
-  private issueSession(userId: string, displayName: string): AuthSuccess {
+  private async issueSession(userId: string, displayName: string): Promise<AuthSuccess> {
     const now = this.now();
     const token = generateSessionToken();
     const expiresAt = now + this.sessionTtlMs;
-    this.sessions.put({ token, userId, issuedAt: now, expiresAt });
+    await this.sessions.put({ token, userId, issuedAt: now, expiresAt });
     return { ok: true, token, userId, displayName, expiresAt };
   }
 
@@ -261,10 +261,10 @@ export class AuthGateway {
    * an SMS). In production this would send an actual SMS and return only
    * the masked phone number.
    */
-  private issueVerificationCode(user: { userId: string; phone: string }): string {
+  private async issueVerificationCode(user: { userId: string; phone: string }): Promise<string> {
     const code = generateVerificationCode();
     const now = this.now();
-    this.verificationCodes.put({
+    await this.verificationCodes.put({
       userId: user.userId,
       code,
       issuedAt: now,
@@ -283,7 +283,7 @@ export class AuthGateway {
     const user = await this.users.get(userId);
     if (!user) return { ok: false, reason: 'user_not_found' };
     if (!user.frozen) return { ok: false, reason: 'invalid_request' };
-    const code = this.issueVerificationCode(user);
+    const code = await this.issueVerificationCode(user);
     return { ok: true, maskedPhone: maskPhone(user.phone), demoCode: code };
   }
 
@@ -299,29 +299,29 @@ export class AuthGateway {
     if (!user) return { ok: false, reason: 'user_not_found' };
     if (!user.frozen) return { ok: false, reason: 'invalid_request' };
 
-    const record = this.verificationCodes.get(userId);
+    const record = await this.verificationCodes.get(userId);
     if (!record) return { ok: false, reason: 'verification_code_invalid' };
 
     if (record.attempts >= MAX_VERIFICATION_ATTEMPTS) {
-      this.verificationCodes.delete(userId);
+      await this.verificationCodes.delete(userId);
       return { ok: false, reason: 'verification_attempts_exhausted' };
     }
 
     if (!safeEqual(code, record.code)) {
-      this.verificationCodes.incrementAttempt(userId);
+      await this.verificationCodes.incrementAttempt(userId);
       const remaining = MAX_VERIFICATION_ATTEMPTS - (record.attempts + 1);
       if (remaining <= 0) {
-        this.verificationCodes.delete(userId);
+        await this.verificationCodes.delete(userId);
         return { ok: false, reason: 'verification_attempts_exhausted' };
       }
       return { ok: false, reason: 'verification_code_invalid' };
     }
 
     // Code correct: unfreeze, clean up, issue session.
-    this.verificationCodes.delete(userId);
+    await this.verificationCodes.delete(userId);
     user.frozen = false;
     await this.users.put(user);
-    this.rateLimiter.reset(userId);
+    await this.rateLimiter.reset(userId);
     return this.issueSession(user.userId, user.displayName);
   }
 
