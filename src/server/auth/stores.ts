@@ -158,25 +158,25 @@ export const DEFAULT_RATE_LIMIT: RateLimitConfig = {
 
 export interface RateLimitStore {
   /** Check if the identifier is currently locked. Returns remaining lock ms, 0 if not locked. */
-  checkLock(identifier: string): number;
+  checkLock(identifier: string): Promise<number>;
   /** Record a failed attempt; returns the new lock duration in ms (0 if no lock yet). */
-  recordFailure(identifier: string, config: RateLimitConfig): number;
+  recordFailure(identifier: string, config: RateLimitConfig): Promise<number>;
   /** Reset the counter after a successful login. */
-  reset(identifier: string): void;
+  reset(identifier: string): Promise<void>;
 }
 
 export class MemoryRateLimitStore implements RateLimitStore {
   private records = new Map<string, RateLimitRecord>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  checkLock(identifier: string): number {
+  async checkLock(identifier: string): Promise<number> {
     const r = this.records.get(identifier);
     if (!r) return 0;
     const remaining = r.lockedUntil - this.now();
     return remaining > 0 ? remaining : 0;
   }
 
-  recordFailure(identifier: string, config: RateLimitConfig): number {
+  async recordFailure(identifier: string, config: RateLimitConfig): Promise<number> {
     const now = this.now();
     let r = this.records.get(identifier);
     if (!r) {
@@ -198,7 +198,7 @@ export class MemoryRateLimitStore implements RateLimitStore {
     return 0;
   }
 
-  reset(identifier: string) {
+  async reset(identifier: string): Promise<void> {
     this.records.delete(identifier);
   }
 }
