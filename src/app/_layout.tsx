@@ -8,8 +8,10 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { useEffect } from 'react';
 
 /**
- * Auth gate: redirects to /login when the user is not authenticated, and
- * to / when they are.  Uses useSegments() so it works with Expo Router.
+ * Auth gate: redirects to /login when the user is not authenticated, to
+ * /verify when the account is frozen (too many failed logins), and to /
+ * when they are authenticated.  Uses useSegments() so it works with
+ * Expo Router.
  */
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { status } = useAuth();
@@ -19,9 +21,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (status === 'loading') return;
     const inAuthGroup = segments[0] === 'login';
+    const inVerifyGroup = segments[0] === 'verify';
     if (status === 'unauthenticated' && !inAuthGroup) {
       router.replace('/login');
-    } else if (status === 'authenticated' && inAuthGroup) {
+    } else if (status === 'frozen' && !inVerifyGroup) {
+      router.replace('/verify');
+    } else if (status === 'authenticated' && (inAuthGroup || inVerifyGroup)) {
       router.replace('/');
     }
   }, [status, segments, router]);

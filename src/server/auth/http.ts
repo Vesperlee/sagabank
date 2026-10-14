@@ -12,26 +12,47 @@
  * Environment: none required.  Demo user is seeded on first request.
  */
 import { AuthGateway, seedDemoUser } from './gateway';
-import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore } from './stores';
+import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore, MemoryVerificationCodeStore } from './stores';
 
 const MAX_BODY_BYTES = 8 * 1024;
 
-const holder = globalThis as typeof globalThis & { __digibankAuthGateway?: AuthGateway; __digibankAuthSeeded?: boolean };
+const holder = globalThis as typeof globalThis & {
+  __digibankAuthGateway?: AuthGateway;
+  __digibankAuthSeeded?: boolean;
+  __digibankAuthSeedPromise?: Promise<void>;
+};
 
 function getGateway(): AuthGateway {
   if (!holder.__digibankAuthGateway) {
     const users = new MemoryUserStore();
     const sessions = new MemorySessionStore();
     const rateLimiter = new MemoryRateLimitStore();
-    holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter });
+    const verificationCodes = new MemoryVerificationCodeStore();
+    holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter, verificationCodes });
 
-    // Seed demo user if not already done
+    // Seed demo user — store the promise so callers can await it before
+    // processing the first login request.  This prevents a race where the
+    // first login arrives before seeding completes (the user wouldn't exist
+    // yet, causing a spurious "user_not_found" on the first attempt).
     if (!holder.__digibankAuthSeeded) {
       holder.__digibankAuthSeeded = true;
-      void seedDemoUser(users);
+      holder.__digibankAuthSeedPromise = seedDemoUser(users);
     }
   }
   return holder.__digibankAuthGateway;
+}
+
+/**
+ * Ensure the demo user has been seeded before handling a login request.
+ * This resolves the first-attempt login failure where the user record
+ * wasn't yet in the store when the first login arrived.
+ */
+async function ensureSeeded(): Promise<void> {
+  getGateway();
+  if (holder.__digibankAuthSeedPromise) {
+    await holder.__digibankAuthSeedPromise;
+    holder.__digibankAuthSeedPromise = undefined;
+  }
 }
 
 function json(body: unknown, status = 200): Response {
@@ -64,6 +85,7 @@ export async function loginHandler(request: Request): Promise<Response> {
   const { userId, password } = body as { userId?: string; password?: string };
   if (!userId || !password) return json({ ok: false, reason: 'invalid_request' }, 400);
 
+  await ensureSeeded();
   const gateway = getGateway();
   const result = await gateway.loginPassword({ userId, password });
   if (result.ok) {
@@ -137,7 +159,7 @@ export async function verifySessionHandler(request: Request): Promise<Response> 
   if (request.method !== 'GET') return json({ ok: false, reason: 'invalid_request' }, 405);
   const token = getSessionToken(request);
   const gateway = getGateway();
-  const result = gateway.verifySession(token);
+  const result = await gateway.verifySession(token);
   return json(result, result.ok ? 200 : 401);
 }
 
@@ -148,4 +170,52 @@ export async function logoutHandler(request: Request): Promise<Response> {
   const gateway = getGateway();
   gateway.logout(token);
   return json({ ok: true });
+}
+
+// ── Request verification code (for frozen accounts) ───────────────────────
+
+export async function requestVerificationCodeHandler(request: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await readBody(request);
+  } catch {
+    return json({ ok: false, reason: 'invalid_request' }, 400);
+  }
+  const { userId } = body as { userId?: string };
+  if (!userId) return json({ ok: false, reason: 'invalid_request' }, 400);
+
+  await ensureSeeded();
+  const gateway = getGateway();
+  const result = await gateway.requestVerificationCode(userId);
+  if (result.ok) {
+    return json(result);
+  }
+  const status = result.reason === 'user_not_found' ? 404
+    : result.reason === 'invalid_request' ? 400
+      : 403;
+  return json(result, status);
+}
+
+// ── Verify code and login (unfreeze account) ──────────────────────────────
+
+export async function verifyCodeHandler(request: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await readBody(request);
+  } catch {
+    return json({ ok: false, reason: 'invalid_request' }, 400);
+  }
+  const { userId, code } = body as { userId?: string; code?: string };
+  if (!userId || !code) return json({ ok: false, reason: 'invalid_request' }, 400);
+
+  await ensureSeeded();
+  const gateway = getGateway();
+  const result = await gateway.verifyCodeAndLogin({ userId, code });
+  if (result.ok) {
+    return json(result);
+  }
+  const status = result.reason === 'user_not_found' ? 404
+    : result.reason === 'verification_attempts_exhausted' ? 429
+      : 401;
+  return json(result, status);
 }

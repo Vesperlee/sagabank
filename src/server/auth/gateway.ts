@@ -15,22 +15,30 @@
  */
 import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
 import {
-  DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, hashPassword, safeEqual,
+  DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, generateVerificationCode, hashPassword, safeEqual,
+  MAX_VERIFICATION_ATTEMPTS, VERIFICATION_CODE_TTL_MS,
   type RateLimitConfig, type RateLimitStore, type SessionStore, type UserStore,
+  type VerificationCodeStore,
 } from './stores';
 
 export type AuthFailure =
   | 'invalid_request' | 'user_not_found' | 'wrong_password'
   | 'rate_limited' | 'biometric_not_enrolled' | 'biometric_verification_failed'
-  | 'session_invalid' | 'session_expired' | 'internal_error';
+  | 'session_invalid' | 'session_expired' | 'internal_error'
+  | 'account_frozen' | 'verification_code_invalid' | 'verification_code_expired' | 'verification_attempts_exhausted';
 
 export type AuthSuccess = { ok: true; token: string; userId: string; displayName: string; expiresAt: number };
 export type AuthResult = AuthSuccess | { ok: false; reason: AuthFailure; retryAfterMs?: number };
+
+export type VerifyCodeResult =
+  | { ok: true; token: string; userId: string; displayName: string; expiresAt: number }
+  | { ok: false; reason: AuthFailure };
 
 export type AuthGatewayOptions = {
   users: UserStore;
   sessions: SessionStore;
   rateLimiter: RateLimitStore;
+  verificationCodes: VerificationCodeStore;
   rateLimitConfig?: RateLimitConfig;
   sessionTtlMs?: number;
   now?: () => number;
@@ -42,6 +50,7 @@ export class AuthGateway {
   private users: UserStore;
   private sessions: SessionStore;
   private rateLimiter: RateLimitStore;
+  private verificationCodes: VerificationCodeStore;
   private rateLimitConfig: RateLimitConfig;
   private sessionTtlMs: number;
   private now: () => number;
@@ -50,6 +59,7 @@ export class AuthGateway {
     this.users = opts.users;
     this.sessions = opts.sessions;
     this.rateLimiter = opts.rateLimiter;
+    this.verificationCodes = opts.verificationCodes;
     this.rateLimitConfig = opts.rateLimitConfig ?? DEFAULT_RATE_LIMIT;
     this.sessionTtlMs = opts.sessionTtlMs ?? SESSION_TTL_MS;
     this.now = opts.now ?? Date.now;
@@ -61,13 +71,19 @@ export class AuthGateway {
     const { userId, password } = req;
     if (!userId || !password) return { ok: false, reason: 'invalid_request' };
 
-    // Rate limit check
+    const user = await this.users.get(userId);
+
+    // If account is frozen, block all login attempts.
+    if (user?.frozen) {
+      return { ok: false, reason: 'account_frozen' };
+    }
+
+    // Rate limit check (short-term exponential backoff before freeze)
     const lockMs = this.rateLimiter.checkLock(userId);
     if (lockMs > 0) {
       return { ok: false, reason: 'rate_limited', retryAfterMs: lockMs };
     }
 
-    const user = await this.users.get(userId);
     if (!user) {
       this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       return { ok: false, reason: 'user_not_found' };
@@ -76,8 +92,13 @@ export class AuthGateway {
     const providedHash = hashPassword(password, user.salt);
     if (!safeEqual(providedHash, user.passwordHash)) {
       const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      // After maxAttempts (3), freeze the account and issue a verification code.
       if (lockDuration > 0) {
-        return { ok: false, reason: 'rate_limited', retryAfterMs: lockDuration };
+        user.frozen = true;
+        await this.users.put(user);
+        this.sessions.deleteAllForUser(userId);
+        this.issueVerificationCode(user);
+        return { ok: false, reason: 'account_frozen' };
       }
       return { ok: false, reason: 'wrong_password' };
     }
@@ -181,7 +202,7 @@ export class AuthGateway {
 
   // ── Session verification ────────────────────────────────────────────
 
-  verifySession(token: string): { ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure } {
+  async verifySession(token: string): Promise<{ ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure }> {
     if (!token) return { ok: false, reason: 'session_invalid' };
     const session = this.sessions.get(token);
     if (!session) return { ok: false, reason: 'session_invalid' };
@@ -189,7 +210,9 @@ export class AuthGateway {
       this.sessions.delete(token);
       return { ok: false, reason: 'session_expired' };
     }
-    return { ok: true, userId: session.userId, displayName: session.userId };
+    // Look up the user to get the real display name (not the userId).
+    const user = await this.users.get(session.userId);
+    return { ok: true, userId: session.userId, displayName: user?.displayName ?? session.userId };
   }
 
   // ── Logout ───────────────────────────────────────────────────────────
@@ -206,6 +229,87 @@ export class AuthGateway {
     const expiresAt = now + this.sessionTtlMs;
     this.sessions.put({ token, userId, issuedAt: now, expiresAt });
     return { ok: true, token, userId, displayName, expiresAt };
+  }
+
+  // ── Verification code (account freeze recovery) ─────────────────────
+
+  /**
+   * Issue a 6-digit verification code and "send" it to the user's phone.
+   * In the demo the code is returned so the UI can display it (simulating
+   * an SMS).  In production this would send an actual SMS and return only
+   * the masked phone number.
+   */
+  private issueVerificationCode(user: { userId: string; phone: string }): string {
+    const code = generateVerificationCode();
+    const now = this.now();
+    this.verificationCodes.put({
+      userId: user.userId,
+      code,
+      issuedAt: now,
+      expiresAt: now + VERIFICATION_CODE_TTL_MS,
+      attempts: 0,
+    });
+    return code;
+  }
+
+  /**
+   * Issue a verification code for a frozen account and return the masked
+   * phone number so the UI can show where it was "sent".
+   * Returns null if the user doesn't exist or isn't frozen.
+   */
+  async requestVerificationCode(userId: string): Promise<{ ok: true; maskedPhone: string; demoCode: string } | { ok: false; reason: AuthFailure }> {
+    const user = await this.users.get(userId);
+    if (!user) return { ok: false, reason: 'user_not_found' };
+    if (!user.frozen) return { ok: false, reason: 'invalid_request' };
+    const code = this.issueVerificationCode(user);
+    return { ok: true, maskedPhone: maskPhone(user.phone), demoCode: code };
+  }
+
+  /**
+   * Verify a code submitted by the user.  On success, unfreezes the account,
+   * resets the rate limiter, and issues a fresh session.
+   */
+  async verifyCodeAndLogin(req: { userId: string; code: string }): Promise<VerifyCodeResult> {
+    const { userId, code } = req;
+    if (!userId || !code) return { ok: false, reason: 'invalid_request' };
+
+    const user = await this.users.get(userId);
+    if (!user) return { ok: false, reason: 'user_not_found' };
+    if (!user.frozen) return { ok: false, reason: 'invalid_request' };
+
+    const record = this.verificationCodes.get(userId);
+    if (!record) return { ok: false, reason: 'verification_code_invalid' };
+
+    if (record.attempts >= MAX_VERIFICATION_ATTEMPTS) {
+      this.verificationCodes.delete(userId);
+      return { ok: false, reason: 'verification_attempts_exhausted' };
+    }
+
+    if (!safeEqual(code, record.code)) {
+      this.verificationCodes.incrementAttempt(userId);
+      const remaining = MAX_VERIFICATION_ATTEMPTS - (record.attempts + 1);
+      if (remaining <= 0) {
+        this.verificationCodes.delete(userId);
+        return { ok: false, reason: 'verification_attempts_exhausted' };
+      }
+      return { ok: false, reason: 'verification_code_invalid' };
+    }
+
+    // Code correct: unfreeze, clean up, issue session.
+    this.verificationCodes.delete(userId);
+    user.frozen = false;
+    await this.users.put(user);
+    this.rateLimiter.reset(userId);
+    return this.issueSession(user.userId, user.displayName);
+  }
+
+  /**
+   * Get the masked phone number for a frozen account (for the UI).
+   */
+  async getMaskedPhone(userId: string): Promise<string | null> {
+    const user = await this.users.get(userId);
+    if (!user) return null;
+    return maskPhone(user.phone);
   }
 }
 
@@ -227,6 +331,15 @@ export async function seedDemoUser(users: UserStore): Promise<void> {
     displayName: 'John Doe',
     biometricPublicKey: null,
     biometricAlgorithm: null,
+    phone: '+65 9123 4567',
+    frozen: false,
     createdAt: Date.now(),
   });
+}
+
+/** Mask a phone number, showing only the last 4 digits. */
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return '****';
+  return `**** ***${digits.slice(-4)}`;
 }

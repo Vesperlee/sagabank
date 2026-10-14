@@ -26,6 +26,10 @@ export type UserRecord = {
   biometricPublicKey: string | null;
   /** Algorithm tag for the stored public key. */
   biometricAlgorithm: string | null;
+  /** Phone number for verification (demo: masked display). */
+  phone: string;
+  /** When true, the account is frozen and login is blocked until verification. */
+  frozen: boolean;
   createdAt: number;
 };
 
@@ -58,6 +62,11 @@ export function generateSalt(): string {
 /** Generate a random session token (base64url, 32 bytes). */
 export function generateSessionToken(): string {
   return randomBytes(32).toString('base64url');
+}
+
+/** Generate a 6-digit numeric verification code. */
+export function generateVerificationCode(): string {
+  return randomBytes(3).toString('hex').slice(0, 6).padStart(6, '0');
 }
 
 /** Constant-time string comparison to prevent timing attacks. */
@@ -142,7 +151,7 @@ export type RateLimitConfig = {
 };
 
 export const DEFAULT_RATE_LIMIT: RateLimitConfig = {
-  maxAttempts: 5,
+  maxAttempts: 3,
   baseLockMs: 30_000,
   maxLockMs: 15 * 60_000,
 };
@@ -187,5 +196,55 @@ export class MemoryRateLimitStore implements RateLimitStore {
 
   reset(identifier: string) {
     this.records.delete(identifier);
+  }
+}
+
+// ── Verification code store ──────────────────────────────────────────────
+
+export type VerificationCodeRecord = {
+  userId: string;
+  code: string;
+  issuedAt: number;
+  expiresAt: number;
+  attempts: number;
+};
+
+export const VERIFICATION_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const MAX_VERIFICATION_ATTEMPTS = 3;
+
+export interface VerificationCodeStore {
+  put(record: VerificationCodeRecord): void;
+  get(userId: string): VerificationCodeRecord | null;
+  delete(userId: string): void;
+  incrementAttempt(userId: string): void;
+}
+
+export class MemoryVerificationCodeStore implements VerificationCodeStore {
+  private codes = new Map<string, VerificationCodeRecord>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  put(record: VerificationCodeRecord) {
+    this.codes.set(record.userId, { ...record });
+  }
+
+  get(userId: string) {
+    const r = this.codes.get(userId);
+    if (!r) return null;
+    if (this.now() >= r.expiresAt) {
+      this.codes.delete(userId);
+      return null;
+    }
+    return { ...r };
+  }
+
+  delete(userId: string) {
+    this.codes.delete(userId);
+  }
+
+  incrementAttempt(userId: string) {
+    const r = this.codes.get(userId);
+    if (r) {
+      r.attempts++;
+    }
   }
 }
