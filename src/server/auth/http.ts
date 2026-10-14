@@ -30,7 +30,7 @@ function getGateway(): AuthGateway {
     const verificationCodes = new MemoryVerificationCodeStore();
     holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter, verificationCodes });
 
-    // Seed demo user — store the promise so callers can await it before
+    // Seed demo user - store the promise so callers can await it before
     // processing the first login request.  This prevents a race where the
     // first login arrives before seeding completes (the user wouldn't exist
     // yet, causing a spurious "user_not_found" on the first attempt).
@@ -73,7 +73,7 @@ function getSessionToken(request: Request): string {
   return request.headers.get('X-Session-Token') ?? '';
 }
 
-// ── Password login ───────────────────────────────────────────────────────
+// -- Password login --------------------------------------------------------
 
 export async function loginHandler(request: Request): Promise<Response> {
   let body: unknown;
@@ -98,7 +98,7 @@ export async function loginHandler(request: Request): Promise<Response> {
   return json(result, status);
 }
 
-// ── Biometric challenge for login ─────────────────────────────────────────
+// -- Biometric challenge for login ----------------------------------------
 
 export async function biometricChallengeHandler(_request: Request): Promise<Response> {
   const gateway = getGateway();
@@ -106,7 +106,7 @@ export async function biometricChallengeHandler(_request: Request): Promise<Resp
   return json({ ok: true, challenge, expiresAt });
 }
 
-// ── Biometric (fingerprint) login ─────────────────────────────────────────
+// -- Biometric (fingerprint) login ----------------------------------------
 
 export async function biometricLoginHandler(request: Request): Promise<Response> {
   let body: unknown;
@@ -134,7 +134,7 @@ export async function biometricLoginHandler(request: Request): Promise<Response>
   return json(result, status);
 }
 
-// ── Enroll biometric public key ───────────────────────────────────────────
+// -- Enroll biometric public key ------------------------------------------
 
 export async function enrollBiometricHandler(request: Request): Promise<Response> {
   let body: unknown;
@@ -155,7 +155,7 @@ export async function enrollBiometricHandler(request: Request): Promise<Response
   return json(result, result.ok ? 200 : 400);
 }
 
-// ── Verify session ─────────────────────────────────────────────────────────
+// -- Verify session --------------------------------------------------------
 
 export async function verifySessionHandler(request: Request): Promise<Response> {
   if (request.method !== 'GET') return json({ ok: false, reason: 'invalid_request' }, 405);
@@ -165,7 +165,7 @@ export async function verifySessionHandler(request: Request): Promise<Response> 
   return json(result, result.ok ? 200 : 401);
 }
 
-// ── Logout ─────────────────────────────────────────────────────────────────
+// -- Logout ----------------------------------------------------------------
 
 export async function logoutHandler(request: Request): Promise<Response> {
   const token = getSessionToken(request);
@@ -174,7 +174,7 @@ export async function logoutHandler(request: Request): Promise<Response> {
   return json({ ok: true });
 }
 
-// ── Request verification code (for frozen accounts) ───────────────────────
+// -- Request verification code (for frozen accounts) ----------------------
 
 export async function requestVerificationCodeHandler(request: Request): Promise<Response> {
   let body: unknown;
@@ -198,7 +198,7 @@ export async function requestVerificationCodeHandler(request: Request): Promise<
   return json(result, status);
 }
 
-// ── Verify code and login (unfreeze account) ──────────────────────────────
+// -- Verify code and login (unfreeze account) -----------------------------
 
 export async function verifyCodeHandler(request: Request): Promise<Response> {
   let body: unknown;

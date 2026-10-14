@@ -65,7 +65,7 @@ export class AuthGateway {
     this.now = opts.now ?? Date.now;
   }
 
-  // ── Password login ───────────────────────────────────────────────────
+  // -- Password login -------------------------------------------------------
 
   async loginPassword(req: { userId: string; password: string }): Promise<AuthResult> {
     const { userId, password } = req;
@@ -73,8 +73,8 @@ export class AuthGateway {
 
     const user = await this.users.get(userId);
 
-    // If account is frozen, block all login attempts — even with correct
-    // credentials.  This is the key security gate: once frozen, the account
+    // If account is frozen, block all login attempts - even with correct
+    // credentials. This is the key security gate: once frozen, the account
     // can ONLY be unfrozen via the verification-code flow.
     if (user?.frozen) {
       return { ok: false, reason: 'account_frozen' };
@@ -110,7 +110,7 @@ export class AuthGateway {
     return this.issueSession(user.userId, user.displayName);
   }
 
-  // ── Biometric (fingerprint) login ───────────────────────────────────
+  // -- Biometric (fingerprint) login ---------------------------------------
 
   async loginBiometric(req: {
     userId: string;
@@ -126,7 +126,7 @@ export class AuthGateway {
 
     const user = await this.users.get(userId);
 
-    // If account is frozen, block all login attempts — even biometric.
+    // If account is frozen, block all login attempts - even biometric.
     if (user?.frozen) {
       return { ok: false, reason: 'account_frozen' };
     }
@@ -191,7 +191,7 @@ export class AuthGateway {
     return this.issueSession(user.userId, user.displayName);
   }
 
-  // ── Biometric challenge for login ────────────────────────────────────
+  // -- Biometric challenge for login ----------------------------------------
 
   /**
    * Issue a fresh challenge for biometric login.
@@ -203,7 +203,7 @@ export class AuthGateway {
     return { challenge, expiresAt };
   }
 
-  // ── Enroll biometric public key for login ───────────────────────────
+  // -- Enroll biometric public key for login -------------------------------
 
   async enrollBiometric(req: {
     userId: string;
@@ -222,7 +222,7 @@ export class AuthGateway {
     return { ok: true };
   }
 
-  // ── Session verification ────────────────────────────────────────────
+  // -- Session verification ------------------------------------------------
 
   async verifySession(token: string): Promise<{ ok: true; userId: string; displayName: string } | { ok: false; reason: AuthFailure }> {
     if (!token) return { ok: false, reason: 'session_invalid' };
@@ -237,13 +237,13 @@ export class AuthGateway {
     return { ok: true, userId: session.userId, displayName: user?.displayName ?? session.userId };
   }
 
-  // ── Logout ───────────────────────────────────────────────────────────
+  // -- Logout ---------------------------------------------------------------
 
   logout(token: string): void {
     this.sessions.delete(token);
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────
+  // -- Helpers --------------------------------------------------------------
 
   private issueSession(userId: string, displayName: string): AuthSuccess {
     const now = this.now();
@@ -253,12 +253,12 @@ export class AuthGateway {
     return { ok: true, token, userId, displayName, expiresAt };
   }
 
-  // ── Verification code (account freeze recovery) ─────────────────────
+  // -- Verification code (account freeze recovery) -------------------------
 
   /**
    * Issue a 6-digit verification code and "send" it to the user's phone.
    * In the demo the code is returned so the UI can display it (simulating
-   * an SMS).  In production this would send an actual SMS and return only
+   * an SMS). In production this would send an actual SMS and return only
    * the masked phone number.
    */
   private issueVerificationCode(user: { userId: string; phone: string }): string {
@@ -288,7 +288,7 @@ export class AuthGateway {
   }
 
   /**
-   * Verify a code submitted by the user.  On success, unfreezes the account,
+   * Verify a code submitted by the user. On success, unfreezes the account,
    * resets the rate limiter, and issues a fresh session.
    */
   async verifyCodeAndLogin(req: { userId: string; code: string }): Promise<VerifyCodeResult> {
@@ -335,7 +335,7 @@ export class AuthGateway {
   }
 }
 
-// ── Demo user seeding ─────────────────────────────────────────────────────
+// -- Demo user seeding ------------------------------------------------------
 
 /**
  * Seed the user store with a demo user for testing.

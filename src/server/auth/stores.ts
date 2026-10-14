@@ -13,7 +13,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-// ── Types ────────────────────────────────────────────────────────────────
+// -- Types -----------------------------------------------------------------
 
 export type UserRecord = {
   userId: string;
@@ -47,7 +47,7 @@ export type RateLimitRecord = {
   lastAttempt: number;
 };
 
-// ── Password hashing ─────────────────────────────────────────────────────
+// -- Password hashing ------------------------------------------------------
 
 /** Hash a password with a salt using SHA-256 (demo; production should use Argon2/bcrypt). */
 export function hashPassword(password: string, salt: string): string {
@@ -77,7 +77,7 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab as Uint8Array, bb as Uint8Array);
 }
 
-// ── User store ───────────────────────────────────────────────────────────
+// -- User store ------------------------------------------------------------
 
 export interface UserStore {
   get(userId: string): Promise<UserRecord | null>;
@@ -97,7 +97,7 @@ export class MemoryUserStore implements UserStore {
   }
 }
 
-// ── Session store ────────────────────────────────────────────────────────
+// -- Session store ---------------------------------------------------------
 
 export interface SessionStore {
   put(record: SessionRecord): void;
@@ -140,7 +140,7 @@ export class MemorySessionStore implements SessionStore {
   }
 }
 
-// ── Rate limit store ─────────────────────────────────────────────────────
+// -- Rate limit store ------------------------------------------------------
 
 export type RateLimitConfig = {
   maxAttempts: number;
@@ -203,7 +203,7 @@ export class MemoryRateLimitStore implements RateLimitStore {
   }
 }
 
-// ── Verification code store ──────────────────────────────────────────────
+// -- Verification code store -----------------------------------------------
 
 export type VerificationCodeRecord = {
   userId: string;
