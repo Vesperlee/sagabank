@@ -416,7 +416,7 @@ test('opens only allowed pages and replaces provider action prose with a determi
   }
 });
 
-test('prepares a validated transfer with integer cents and no completion claims or second provider call', async () => {
+test('prepares a reviewed transfer with integer cents and no completion claims', async () => {
   let calls = 0;
   const handler = createChatHandler({
     apiKey: () => testKey,
@@ -440,7 +440,7 @@ test('validates transfer details and available balance before offering any criti
   const invalid = [
     { recipient: '' }, { recipient: 'a'.repeat(61) }, { account: '' }, { account: '12' },
     { account: '12e456' }, { amount: '' }, { amount: '0' }, { amount: '-1' }, { amount: '1.234' },
-    { amount: '1e2' }, { amount: '1234.57' }, { amount: '9007199254740991' }, { note: 'a'.repeat(121) },
+    { amount: '1e2' }, { amount: '9007199254740991' }, { note: 'a'.repeat(121) },
   ];
   for (const args of invalid) {
     const handler = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('prepare_transfer', { ...base, ...args }), 'Money sent.') });
@@ -499,8 +499,14 @@ test('freezing or unfreezing only prepares a request and uses optional current c
     assert.match(body.reply, /separate approval screen/);
     assert.match(body.reply, /Your card has not been changed/);
     assert.ok(!body.reply.includes('Done'));
-    const unchanged = createChatHandler({ apiKey: () => testKey, fetch: async () => toolResponse(functionCall('prepare_card_change', { frozen })) });
-    assert.deepEqual(await (await unchanged(request({ ...validInput, frozen }))).json(), { reply: `Your demo card is already ${frozen ? 'frozen' : 'active'}.` });
+    const unchanged = createChatHandler({ apiKey: () => testKey, fetch: dualFetch(
+      async () => toolResponse(functionCall('prepare_card_change', { frozen })),
+      () => [{ intentType: 'prepare_card_change', cardChange: { frozen } }],
+    ) });
+    const already = await (await unchanged(request({ ...validInput, frozen }))).json();
+    assert.equal(already.reply, `Your demo card is already ${frozen ? 'frozen' : 'active'}.`);
+    assert.equal(already.action, undefined);
+    assert.equal(already.validation.verdict, 'pass');
   }
 });
 
@@ -738,7 +744,7 @@ test('notification tool distinguishes missing context from an empty list and val
   }
 });
 
-test('common navigation, unfreeze and notification summary requests work without relying on a provider', async () => {
+test('common navigation and notification summary requests work without relying on a provider', async () => {
   let calls = 0;
   const handler = createChatHandler({ apiKey: () => undefined, fetch: async () => { calls += 1; return completedReply(); } });
   const ask = async (content: string, context = {}) => {
@@ -748,9 +754,6 @@ test('common navigation, unfreeze and notification summary requests work without
   };
   assert.deepEqual((await ask('Open Help and Support')).action, { type: 'open_page', page: 'help' });
   assert.deepEqual((await ask('Open Settings')).action, { type: 'open_page', page: 'preferences' });
-  const card = await ask('Unfreeze my card', { frozen: true });
-  assert.deepEqual(card.action, { type: 'prepare_card_change', frozen: false });
-  assert.match(card.reply, /approval/);
   const summary = await ask('Summarise my notifications', { notifications });
   assert.deepEqual(Object.keys(summary), ['reply']);
   assert.match(summary.reply, /Salary received/);

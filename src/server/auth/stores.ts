@@ -8,15 +8,15 @@
  *  SessionStore   short-lived session tokens with expiry, bound to userId.
  *  LoginChallengeStore  single-use fingerprint-login challenges.
  *  RateLimitStore per-identifier attempt tracking with exponential backoff.
+ *  VerificationCodeStore  codes that unfreeze an account frozen after failed logins.
  *
- * The in-memory implementations here suit a single server process.  With
- * Upstash configured, users, sessions and login challenges use Redis instead
- * (./redisStores.ts), so they are shared by every EAS Hosting instance.  The
- * rate limiter stays in memory (per instance).
+ * Every store is async.  The in-memory implementations here suit a single
+ * server process.  With Upstash configured, all of them use Redis instead
+ * (./redisStores.ts), so they are shared by every EAS Hosting instance.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-// ── Types ────────────────────────────────────────────────────────────────
+// -- Types -----------------------------------------------------------------
 
 export type UserRecord = {
   userId: string;
@@ -29,6 +29,10 @@ export type UserRecord = {
   biometricPublicKey: string | null;
   /** Algorithm tag for the stored public key. */
   biometricAlgorithm: string | null;
+  /** Phone number for verification (demo: masked display). */
+  phone: string;
+  /** When true, the account is frozen and login is blocked until verification. */
+  frozen: boolean;
   createdAt: number;
 };
 
@@ -46,7 +50,7 @@ export type RateLimitRecord = {
   lastAttempt: number;
 };
 
-// ── Password hashing ─────────────────────────────────────────────────────
+// -- Password hashing ------------------------------------------------------
 
 /** Hash a password with a salt using SHA-256 (demo; production should use Argon2/bcrypt). */
 export function hashPassword(password: string, salt: string): string {
@@ -63,6 +67,11 @@ export function generateSessionToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
+/** Generate a 6-digit numeric verification code. */
+export function generateVerificationCode(): string {
+  return randomBytes(3).toString('hex').slice(0, 6).padStart(6, '0');
+}
+
 /** Constant-time string comparison to prevent timing attacks. */
 export function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -71,7 +80,7 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab as Uint8Array, bb as Uint8Array);
 }
 
-// ── User store ───────────────────────────────────────────────────────────
+// -- User store ------------------------------------------------------------
 
 export interface UserStore {
   get(userId: string): Promise<UserRecord | null>;
@@ -91,7 +100,7 @@ export class MemoryUserStore implements UserStore {
   }
 }
 
-// ── Session store ────────────────────────────────────────────────────────
+// -- Session store ---------------------------------------------------------
 
 export interface SessionStore {
   put(record: SessionRecord): Promise<void>;
@@ -160,7 +169,7 @@ export class MemoryLoginChallengeStore implements LoginChallengeStore {
   }
 }
 
-// ── Rate limit store ─────────────────────────────────────────────────────
+// -- Rate limit store ------------------------------------------------------
 
 export type RateLimitConfig = {
   maxAttempts: number;
@@ -171,32 +180,32 @@ export type RateLimitConfig = {
 };
 
 export const DEFAULT_RATE_LIMIT: RateLimitConfig = {
-  maxAttempts: 5,
+  maxAttempts: 3,
   baseLockMs: 30_000,
   maxLockMs: 15 * 60_000,
 };
 
 export interface RateLimitStore {
   /** Check if the identifier is currently locked. Returns remaining lock ms, 0 if not locked. */
-  checkLock(identifier: string): number;
+  checkLock(identifier: string): Promise<number>;
   /** Record a failed attempt; returns the new lock duration in ms (0 if no lock yet). */
-  recordFailure(identifier: string, config: RateLimitConfig): number;
+  recordFailure(identifier: string, config: RateLimitConfig): Promise<number>;
   /** Reset the counter after a successful login. */
-  reset(identifier: string): void;
+  reset(identifier: string): Promise<void>;
 }
 
 export class MemoryRateLimitStore implements RateLimitStore {
   private records = new Map<string, RateLimitRecord>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  checkLock(identifier: string): number {
+  async checkLock(identifier: string): Promise<number> {
     const r = this.records.get(identifier);
     if (!r) return 0;
     const remaining = r.lockedUntil - this.now();
     return remaining > 0 ? remaining : 0;
   }
 
-  recordFailure(identifier: string, config: RateLimitConfig): number {
+  async recordFailure(identifier: string, config: RateLimitConfig): Promise<number> {
     const now = this.now();
     let r = this.records.get(identifier);
     if (!r) {
@@ -205,8 +214,12 @@ export class MemoryRateLimitStore implements RateLimitStore {
     }
     r.failedAttempts++;
     r.lastAttempt = now;
-    if (r.failedAttempts > config.maxAttempts) {
-      const backoffExp = r.failedAttempts - config.maxAttempts;
+    // Freeze/lock when failedAttempts REACHES maxAttempts (not after exceeding it).
+    // With maxAttempts=3, the 3rd failure triggers the lock and the gateway
+    // freezes the account.  Using >= instead of > fixes the off-by-one that
+    // allowed login to succeed on the 4th attempt.
+    if (r.failedAttempts >= config.maxAttempts) {
+      const backoffExp = r.failedAttempts - config.maxAttempts + 1;
       const lockMs = Math.min(config.baseLockMs * Math.pow(2, backoffExp - 1), config.maxLockMs);
       r.lockedUntil = now + lockMs;
       return lockMs;
@@ -214,7 +227,58 @@ export class MemoryRateLimitStore implements RateLimitStore {
     return 0;
   }
 
-  reset(identifier: string) {
+  async reset(identifier: string): Promise<void> {
     this.records.delete(identifier);
+  }
+}
+
+// -- Verification code store -----------------------------------------------
+
+export type VerificationCodeRecord = {
+  userId: string;
+  code: string;
+  issuedAt: number;
+  expiresAt: number;
+  attempts: number;
+};
+
+export const VERIFICATION_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const MAX_VERIFICATION_ATTEMPTS = 3;
+
+export interface VerificationCodeStore {
+  put(record: VerificationCodeRecord): Promise<void>;
+  /** The unexpired code for this user, or null. */
+  get(userId: string): Promise<VerificationCodeRecord | null>;
+  delete(userId: string): Promise<void>;
+  incrementAttempt(userId: string): Promise<void>;
+}
+
+export class MemoryVerificationCodeStore implements VerificationCodeStore {
+  private codes = new Map<string, VerificationCodeRecord>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  async put(record: VerificationCodeRecord) {
+    this.codes.set(record.userId, { ...record });
+  }
+
+  async get(userId: string) {
+    const r = this.codes.get(userId);
+    if (!r) return null;
+    if (this.now() >= r.expiresAt) {
+      this.codes.delete(userId);
+      return null;
+    }
+    return { ...r };
+  }
+
+  async delete(userId: string) {
+    this.codes.delete(userId);
+  }
+
+  async incrementAttempt(userId: string) {
+    const r = this.codes.get(userId);
+    if (r) {
+      r.attempts++;
+    }
   }
 }

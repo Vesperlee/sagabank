@@ -15,7 +15,7 @@ type Fail = { ok: false; reason: string };
 async function post<T extends { ok: boolean }>(path: string, body: unknown): Promise<T | Fail> {
   try {
     const res = await fetch(apiUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json', ...sessionHeaders() }, body: JSON.stringify(body) });
-    reportUnauthorized(res.status);
+    reportUnauthorized(res);
     const data = await res.json().catch(() => null) as (T | Fail | null);
     if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') return { ok: false, reason: `http_${res.status}` };
     if (!res.ok && data.ok) return { ok: false, reason: `http_${res.status}` };

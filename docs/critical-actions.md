@@ -42,13 +42,14 @@ Applies only when the action starts in chat. Each step can end the request:
    - `checkAbnormalTransfer` (`src/server/validatorCompare.ts`): no LLM. A transfer over 50 %
      of the balance is **denied**. Three or more transfers in 10 minutes **freezes** the request
      (only applied to regular transfers, see [known issues](known-issues.md)).
-   - `independentlyInterpret` (`src/server/validatorInterpret.ts`): a second LLM call that never sees
-     the planner's draft. It reads the latest user message plus up to 6 earlier messages as labelled
-     context (`validatorTranscript`), along with the same date the planner got, and returns its own
-     reading as strict JSON. Details mentioned only by the assistant count only if the user confirmed them.
-   - `compareAndVerdict`: field-by-field comparison. Result is `pass`, `freeze_ambiguity`,
-     `freeze_discrepancy` (mismatch or injection) or `deny`. If the validator can't run,
-     the result is `validator_unavailable`, treated as a freeze.
+   - `reviewPlannerDraft` (`src/server/validatorInterpret.ts`): a second GLM call that reads the
+     whole conversation plus the planner's draft (and the same date the planner got) and returns the
+     corrected draft as strict JSON. Ambiguous, incomplete or multi-action requests come back as `no_action`.
+   - `runValidator` (`src/server/chat.ts`) checks that result. A different intent or extra fields get a
+     clarifying question (`freeze_ambiguity`); injection gives `freeze_discrepancy`; an amount over the
+     balance, or failing `checkAbnormalTransfer`, gives `deny` or a freeze. Otherwise it passes, with
+     outcome `verified` (unchanged) or `corrected`, and the **reviewed** action is what reaches the UI.
+     If the review can't run, the result is `validator_unavailable`, treated as a freeze.
    - Anything except `pass` returns an explanation and **no action**.
 
 The response is `{ reply, action, validation }`. The server never executes anything.

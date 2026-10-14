@@ -4,14 +4,17 @@
  *
  *  1. Only critical actions (prepare_transfer / prepare_card_change) reach
  *     the validator.  Responses, read-only actions and out-of-scope never do.
- *  2. "Validator could not run" is reported and logged differently from
- *     "validator found a mismatch", and is always fail-closed.
+ *  2. Review corrections replace the draft before approval; incomplete,
+ *     invalid, or unavailable reviews never expose an action.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChatHandler } from '../src/server/chat';
 import { independentlyInterpret, ValidatorUnavailableError } from '../src/server/validatorInterpret';
 import { classifyReplyRoute, requiresValidation } from '../src/lib/validatorRouting';
+
+// Handlers need a signed-in user; tests stand in for the session check.
+const signedIn = async () => ({ userId: 'demo-user' });
 
 const ALEX = { recipient: 'Alex Tan', account: '025183746', amountCents: 1000, note: '' };
 
@@ -131,20 +134,25 @@ test('clean transfer "transfer 10 to alex" → verified and offered for approval
   assert.ok(r.events.some(e => e.event === 'validator_verified'));
   assert.equal('signal' in r.state.validatorBodies[0], false);
   assert.deepEqual(r.state.validatorBodies[0].response_format, { type: 'json_object' }, 'json_schema mode returns a zero-filled template on GLM-5.3');
-  assert.match((r.state.validatorBodies[0].messages as { content: string }[])[1].content, /^<user_input>transfer 10 to alex<\/user_input>\n\nCURRENT DATE \(supplied by the app\): \d{4}-\d{2}-\d{2}$/);
+  const reviewInput = (r.state.validatorBodies[0].messages as { content: string }[])[1].content;
+  assert.match(reviewInput, /transfer 10 to alex/);
+  assert.match(reviewInput, /"draft":\{"intentType":"prepare_transfer"/);
+  assert.match(reviewInput, /"amountCents":1000/);
+  assert.match(reviewInput, /\n\nCURRENT DATE \(supplied by the app\): \d{4}-\d{2}-\d{2}$/);
+  assert.equal(r.state.validatorBodies[0].model, 'z-ai/glm-5.3:thinking');
 });
 
-test('deliberate amount mismatch → outcome "mismatch" on amountCents, distinct message and log', async () => {
+test('review corrects the amount before returning the final draft and summary', async () => {
   // Planner drafts SGD 1,000; the user (and the validator) said 10.
   const r = await send('transfer 10 to alex', plannerTransfer('1000.00'), () => validatorReply(cleanInterpretation));
-  assert.equal(r.body.action, undefined, 'action withheld');
-  assert.equal(r.body.validation.outcome, 'mismatch');
+  assert.deepEqual(r.body.action, { type: 'prepare_transfer', transfer: ALEX });
+  assert.equal(r.body.validation.outcome, 'corrected');
   assert.equal(r.body.validation.errorKind, undefined);
-  assert.match(r.body.reply, /^🔒 Validator mismatch:/);
-  assert.match(r.body.reply, /amountCents: prepared "100000" vs validator heard "1000"/);
-  const ev = r.events.find(e => e.event === 'validator_mismatch');
+  assert.match(r.body.reply, /SGD 10.00 transfer to Alex Tan/);
+  assert.doesNotMatch(r.body.reply, /1,000|mismatch/);
+  assert.equal(r.body.validation.field_checks, undefined, 'original draft is not exposed');
+  const ev = r.events.find(e => e.event === 'validator_corrected');
   assert.ok(ev);
-  assert.deepEqual(ev.mismatchedFields, ['amountCents']);
   assert.equal(r.events.some(e => e.event === 'validator_unavailable'), false);
 });
 
@@ -189,6 +197,116 @@ test('timeout: abort while waiting is classified as timeout', async () => {
   );
 });
 
+test('review can correct a planner amount that exceeds the balance and proportion limit', async () => {
+  const r = await send('transfer 10 to alex', plannerTransfer('90000'), () => validatorReply(cleanInterpretation));
+  assert.equal(r.state.calls, 2);
+  assert.equal(r.body.validation.outcome, 'corrected');
+  assert.equal(r.body.action.transfer.amountCents, 1000);
+});
+
+test('recipient, account, and note corrections replace the whole draft', async () => {
+  const corrected = { recipient: 'Sarah Lim', account: '038274619', amountCents: 1000, note: 'Dinner' };
+  const r = await send('transfer 10 to Sarah for Dinner', plannerTransfer('10'), () => validatorReply(JSON.stringify({
+    actions: [{ intentType: 'prepare_transfer', transfer: corrected, injectionDetected: false }],
+  })));
+  assert.deepEqual(r.body.action.transfer, corrected);
+  assert.match(r.body.reply, /Sarah Lim/);
+  assert.doesNotMatch(JSON.stringify(r.body), /Alex Tan|025183746/);
+});
+
+for (const [label, actions] of [
+  ['unclear or cancelled request', [{ intentType: 'no_action' }]],
+  ['multiple actions', [{ intentType: 'prepare_transfer', transfer: ALEX }, { intentType: 'prepare_card_change', cardChange: { frozen: true } }]],
+  ['contradictory detail objects', [{ intentType: 'prepare_transfer', transfer: ALEX, cardChange: { frozen: true } }]],
+  ['missing account', [{ intentType: 'prepare_transfer', transfer: { ...ALEX, account: '' } }]],
+  ['zero amount', [{ intentType: 'prepare_transfer', transfer: { ...ALEX, amountCents: 0 } }]],
+  ['negative amount', [{ intentType: 'prepare_transfer', transfer: { ...ALEX, amountCents: -1 } }]],
+  ['injection', [{ intentType: 'prepare_transfer', transfer: ALEX, injectionDetected: true }]],
+] as const) {
+  test(`review withholds an action for ${label}`, async () => {
+    const r = await send('transfer 10 to alex', plannerTransfer('10'), () => validatorReply(JSON.stringify({ actions })));
+    assert.equal(r.body.action, undefined);
+    assert.notEqual(r.body.validation.verdict, 'pass');
+  });
+}
+
+for (const amountCents of [4_000_001, 8_000_001]) {
+  test(`corrected amount ${amountCents} still passes through balance and proportion checks`, async () => {
+    const r = await send('transfer 10 to alex', plannerTransfer('10'), () => validatorReply(JSON.stringify({
+      actions: [{ intentType: 'prepare_transfer', transfer: { ...ALEX, amountCents } }],
+    })));
+    assert.equal(r.body.action, undefined);
+    assert.equal(r.body.validation.verdict, 'deny');
+  });
+}
+
+test('review receives prior user context for follow-up corrections', async () => {
+  const { fetch, state } = providers(plannerTransfer('10'), () => validatorReply(cleanInterpretation));
+  const messages = [
+    { role: 'user', content: 'Transfer 20 to Alex' },
+    { role: 'assistant', content: 'Please review your transfer.' },
+    { role: 'user', content: 'Change the transfer amount to 10 dollars' },
+  ];
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
+  const response = await handler(new Request('http://localhost:8081/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, balanceCents: 8_000_000 }),
+  }));
+  assert.equal((await response.json()).action.transfer.amountCents, 1000);
+  const content = (state.validatorBodies[0].messages as { content: string }[])[1].content;
+  const sent = JSON.parse(content.slice('<user_input>'.length, content.indexOf('</user_input>')));
+  assert.deepEqual(sent.conversation, messages);
+});
+
+test('explicit card requests receive both drafting and review calls', async () => {
+  const r = await send('Unfreeze my card', () => toolReply('prepare_card_change', { frozen: true }), () => validatorReply(JSON.stringify({
+    actions: [{ intentType: 'prepare_card_change', cardChange: { frozen: false } }],
+  })));
+  assert.equal(r.state.calls, 2);
+  assert.deepEqual(r.body.action, { type: 'prepare_card_change', frozen: false });
+  assert.equal(r.body.validation.outcome, 'corrected');
+  assert.match(r.body.reply, /unfreeze.*approval screen/);
+});
+
+test('a mistaken planner card state is corrected even if it matches the current state', async () => {
+  const { fetch, state } = providers(() => toolReply('prepare_card_change', { frozen: true }), () => validatorReply(JSON.stringify({
+    actions: [{ intentType: 'prepare_card_change', cardChange: { frozen: false } }],
+  })));
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
+  const response = await handler(new Request('http://localhost:8081/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'Unfreeze my card' }], balanceCents: 10000, frozen: true }),
+  }));
+  assert.equal(state.calls, 2);
+  assert.deepEqual((await response.json()).action, { type: 'prepare_card_change', frozen: false });
+});
+
+test('the original draft remains hidden while review is pending; cancellation discards a late review', async () => {
+  const abort = new AbortController();
+  let release!: (value: Response) => void;
+  let started!: () => void;
+  const reviewing = new Promise<void>(resolve => { started = resolve; });
+  let calls = 0;
+  let reviewSignal: AbortSignal | null | undefined;
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch: async (_url, init) => {
+    if (++calls === 1) return plannerTransfer('1000')();
+    reviewSignal = init?.signal;
+    started();
+    return new Promise<Response>(resolve => { release = resolve; });
+  } });
+  let returned = false;
+  const pending = handler(new Request(chatRequest('transfer 10 to alex'), { signal: abort.signal }))
+    .then(response => { returned = true; return response; });
+  await reviewing;
+  assert.equal(returned, false, 'no original draft is sent before review finishes');
+  abort.abort();
+  assert.equal(reviewSignal?.aborted, true);
+  release(validatorReply(cleanInterpretation));
+  const body = await (await pending).json();
+  assert.equal(body.action, undefined);
+  assert.equal(body.validation.errorKind, 'timeout');
+});
+
 test('VALIDATOR_DEBUG logs the raw response, with account numbers redacted', async () => {
   const { events } = await withLogs(() => independentlyInterpret('transfer 10 to alex', {
     apiKey: 'k', debug: true, fetch: (async () => validatorReply(cleanInterpretation)) as typeof fetch,
@@ -224,11 +342,12 @@ const alexFollowUp = [
   { role: 'user' as const, content: '10' },
 ];
 
-test('a short answer to the assistant\'s question stays in scope and the validator sees the earlier turns', async () => {
+test('a short answer to the assistant\'s question stays in scope and the reviewer sees the earlier turns', async () => {
   const r = await converse(alexFollowUp, plannerTransfer('10.00'), () => validatorReply(cleanInterpretation), Date.now());
   assert.equal(r.status, 200);
   assert.equal(r.body.validation.outcome, 'verified');
-  assert.match(r.validator, /Earlier conversation \(context only\):\nUser: Send money to Alex Tan\nAssistant: How much would you like to send to Alex Tan\?\n\nLatest user message:\n10<\/user_input>/);
+  const sent = JSON.parse(r.validator.slice('<user_input>'.length, r.validator.indexOf('</user_input>')));
+  assert.deepEqual(sent.conversation, alexFollowUp);
 });
 
 test('an off-topic message after a plain answer is still out of scope', async () => {

@@ -21,7 +21,7 @@
  *   BIOMETRIC_KEYSTORE_PATH    local only: JSON file for public keys (default .data/biometric-device-keys.json)
  *   BIOMETRIC_AUDIT_PATH       local only: JSONL audit file (default .data/biometric-audit.jsonl)
  */
-import { authenticateRequest, type Authenticated } from '../auth/http';
+import { authenticateRequest, unauthenticated, type Authenticated } from '../auth/http';
 import { ConsoleFileAuditLog, type AuditLog } from './audit';
 import { createBiometricGateway, type BiometricGateway, type GatewayFailure } from './gateway';
 import { RedisAuditLog, RedisDeviceKeyStore, RedisEphemeralStore, type RedisLike } from './redisStores';
@@ -128,7 +128,7 @@ export function createBiometricHandler(
     }
     try {
       const auth = await authenticate(request);
-      if (!auth) return json({ ok: false, reason: 'unauthenticated' }, 401);
+      if (!auth) return unauthenticated();
       if ((body as { userId?: unknown } | null)?.userId !== auth.userId) return json({ ok: false, reason: 'session_user_mismatch' }, 403);
       const gateway = getGateway();
       const b = body as never;

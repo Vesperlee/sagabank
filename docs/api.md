@@ -98,20 +98,21 @@ Failures are `{ ok: false, reason: GatewayFailure }`. Status codes:
 
 ## Voice
 
-### `POST /api/transcribe` (`src/server/transcribe.ts`)
-Multipart form with one `file` field (mp3, mp4, mpeg, mpga, m4a, wav or webm; at most 5 MB).
-Returns `{ text }` (at most 2,000 characters). It uses Tencent ASR (`src/server/tencentAsr.ts`). Statuses:
-`400` no file, `403` origin, `413` too large, `415` wrong type, `422` transcript too long,
-`429` busy, `502` no speech / provider error, `503` Tencent not configured, `504` timeout.
+Speech is streamed through Tencent TRTC (speech-to-text) on every platform, and spoken replies come
+from Deepgram. Both routes need a session.
 
-### `POST /api/tts` (`src/app/api/tts+api.ts`)
-`{ text }` (1–2,000 characters) → `{ audio: string[] }`, an array of base64 MP3 chunks to play in order.
-Limit: 20 requests per minute per server process.
+### `POST /api/trtc-session` (`src/server/trtcSession.ts`)
+`{ action: 'credentials' }` returns TRTC room credentials plus a signed voice-session `token`;
+`{ action: 'start' | 'stop', token }` starts or stops transcription for that room. An expired voice
+token gives `401` *without* `WWW-Authenticate: Session`, so it doesn't log the user out.
+Limit: 30 requests per minute, 3 concurrent, per server process.
 
-### `POST /api/trtc-sig` (`src/app/api/trtc-sig+api.ts`)
-Returns 60-second Tencent real-time ASR credentials:
-`{ sdkAppId, secretId, timestamp, expired, signature, voiceId }`. The secret key never leaves the server.
-Limit: 10 requests per minute per server process.
+### `POST /api/tts` (`src/server/deepgramTts.ts`)
+`{ text }` (1–1,000 characters) → spoken audio from Deepgram (`DEEPGRAM_API_KEY`, `DEEPGRAM_TTS_MODEL`).
+Limit: 60 requests per minute, 2 concurrent, per server process.
+
+### Retired: `POST /api/transcribe`, `POST /api/trtc-sig`
+Both return `410` asking old clients to update.
 
 ## Server environment variables
 

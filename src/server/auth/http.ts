@@ -8,6 +8,8 @@
  *   POST /api/auth/enroll-biometric   (X-Session-Token) { publicKey, algorithm } -> { ok }
  *   GET  /api/auth/verify-session     (X-Session-Token header) -> { ok, userId, displayName }
  *   POST /api/auth/logout             (X-Session-Token header) -> { ok }
+ *   POST /api/auth/request-code       { userId } -> { maskedPhone, demoCode }   (frozen accounts only)
+ *   POST /api/auth/verify-code        { userId, code } -> session token, unfreezes the account
  *
  * Every other server route that needs a signed-in user calls
  * authenticateRequest() from here.
@@ -23,15 +25,24 @@ import { createUpstashClient } from '../biometric/upstashClient';
 import type { RedisLike } from '../biometric/redisStores';
 import { StoreUnavailableError } from '../biometric/stores';
 import { AuthGateway, seedDemoUser } from './gateway';
-import { RedisLoginChallengeStore, RedisSessionStore, RedisUserStore } from './redisStores';
 import {
-  MemoryLoginChallengeStore, MemoryRateLimitStore, MemorySessionStore, MemoryUserStore,
-  type LoginChallengeStore, type SessionStore, type UserStore,
+  RedisLoginChallengeStore, RedisRateLimitStore, RedisSessionStore, RedisUserStore, RedisVerificationCodeStore,
+} from './redisStores';
+import {
+  MemoryLoginChallengeStore, MemoryRateLimitStore, MemorySessionStore, MemoryUserStore, MemoryVerificationCodeStore,
+  type LoginChallengeStore, type RateLimitStore, type SessionStore, type UserStore, type VerificationCodeStore,
 } from './stores';
 
 const MAX_BODY_BYTES = 8 * 1024;
 
-type AuthStores = { kind: 'redis' | 'local' | 'unavailable'; users: UserStore; sessions: SessionStore; loginChallenges: LoginChallengeStore };
+type AuthStores = {
+  kind: 'redis' | 'local' | 'unavailable';
+  users: UserStore;
+  sessions: SessionStore;
+  loginChallenges: LoginChallengeStore;
+  rateLimiter: RateLimitStore;
+  verificationCodes: VerificationCodeStore;
+};
 
 const unavailable = (): never => { throw new StoreUnavailableError('Auth store is not configured.'); };
 
@@ -40,11 +51,17 @@ export function selectAuthStores(env: Record<string, string | undefined> = proce
   const url = env.UPSTASH_REDIS_REST_URL?.trim();
   const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
   const mode = env.BIOMETRIC_STORE?.trim().toLowerCase();
-  const local = (): AuthStores => ({ kind: 'local', users: new MemoryUserStore(), sessions: new MemorySessionStore(), loginChallenges: new MemoryLoginChallengeStore() });
+  const local = (): AuthStores => ({
+    kind: 'local', users: new MemoryUserStore(), sessions: new MemorySessionStore(), loginChallenges: new MemoryLoginChallengeStore(),
+    rateLimiter: new MemoryRateLimitStore(), verificationCodes: new MemoryVerificationCodeStore(),
+  });
   if (mode === 'local') return local();
   if (url && token) {
     const redis = (makeRedis ?? createUpstashClient)(url, token);
-    return { kind: 'redis', users: new RedisUserStore(redis), sessions: new RedisSessionStore(redis), loginChallenges: new RedisLoginChallengeStore(redis) };
+    return {
+      kind: 'redis', users: new RedisUserStore(redis), sessions: new RedisSessionStore(redis), loginChallenges: new RedisLoginChallengeStore(redis),
+      rateLimiter: new RedisRateLimitStore(redis), verificationCodes: new RedisVerificationCodeStore(redis),
+    };
   }
   if (mode === 'redis' || url || token) {
     return {
@@ -52,6 +69,8 @@ export function selectAuthStores(env: Record<string, string | undefined> = proce
       users: { get: async () => unavailable(), put: async () => unavailable() },
       sessions: { get: async () => unavailable(), put: async () => unavailable(), delete: async () => unavailable() },
       loginChallenges: { put: async () => unavailable(), take: async () => unavailable() },
+      rateLimiter: { checkLock: async () => unavailable(), recordFailure: async () => unavailable(), reset: async () => unavailable() },
+      verificationCodes: { put: async () => unavailable(), get: async () => unavailable(), delete: async () => unavailable(), incrementAttempt: async () => unavailable() },
     };
   }
   return local();
@@ -59,11 +78,15 @@ export function selectAuthStores(env: Record<string, string | undefined> = proce
 
 const holder = globalThis as typeof globalThis & { __digibankAuthGateway?: { gateway: AuthGateway; seeded: Promise<void> } };
 
-/** Process-wide gateway (each API route is bundled separately, so share it via globalThis). */
+/**
+ * Process-wide gateway (each API route is bundled separately, so share it via
+ * globalThis).  Every caller awaits the demo-user seed, so the first login
+ * never races it.
+ */
 async function getGateway(): Promise<AuthGateway> {
   if (!holder.__digibankAuthGateway) {
-    const { users, sessions, loginChallenges } = selectAuthStores();
-    const gateway = new AuthGateway({ users, sessions, loginChallenges, rateLimiter: new MemoryRateLimitStore() });
+    const { users, sessions, loginChallenges, rateLimiter, verificationCodes } = selectAuthStores();
+    const gateway = new AuthGateway({ users, sessions, loginChallenges, rateLimiter, verificationCodes });
     // Seeding retries on the next request if the store was unavailable.
     const seeded = seedDemoUser(users).catch((err) => {
       holder.__digibankAuthGateway = undefined;
@@ -75,10 +98,10 @@ async function getGateway(): Promise<AuthGateway> {
   return holder.__digibankAuthGateway.gateway;
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return Response.json(body, {
     status,
-    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
   });
 }
 
@@ -117,9 +140,18 @@ export async function authenticateRequest(request: Request): Promise<Authenticat
   return result.ok ? { userId: result.userId } : null;
 }
 
-/** Standard 401 body for a request without a valid session. */
+/**
+ * Standard 401 for a request without a valid session.  The WWW-Authenticate
+ * header tells the app this 401 means "log in again" (other 401s, such as an
+ * expired voice-session token, do not end the login).
+ */
 export function unauthenticated(): Response {
-  return json({ ok: false, reason: 'unauthenticated', error: 'Please log in again.' }, 401);
+  return json({ ok: false, reason: 'unauthenticated', error: 'Please log in again.' }, 401, { 'WWW-Authenticate': 'Session' });
+}
+
+/** 503 when the session store cannot be reached: fail closed, never a pass. */
+export function sessionCheckUnavailable(): Response {
+  return json({ ok: false, reason: 'store_unavailable', error: 'Your sign-in could not be checked. Please try again shortly.' }, 503);
 }
 
 // ── Password login ───────────────────────────────────────────────────────
@@ -138,6 +170,7 @@ export async function loginHandler(request: Request): Promise<Response> {
     const result = await (await getGateway()).loginPassword({ userId, password });
     if (result.ok) return json(result);
     const status = result.reason === 'rate_limited' ? 429
+      : result.reason === 'account_frozen' ? 403
       : result.reason === 'user_not_found' || result.reason === 'wrong_password' ? 401
         : 400;
     return json(result, status);
@@ -177,6 +210,7 @@ export async function biometricLoginHandler(request: Request): Promise<Response>
     const result = await (await getGateway()).loginBiometric({ userId, challenge, signature, algorithm });
     if (result.ok) return json(result);
     const status = result.reason === 'rate_limited' ? 429
+      : result.reason === 'account_frozen' ? 403
       : result.reason === 'biometric_not_enrolled' ? 404
         : 401;
     return json(result, status);
@@ -226,6 +260,54 @@ export async function logoutHandler(request: Request): Promise<Response> {
   try {
     await (await getGateway()).logout(getSessionToken(request));
     return json({ ok: true });
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+// ── Request verification code (for frozen accounts) ──────────────────────
+
+export async function requestVerificationCodeHandler(request: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await readBody(request);
+  } catch {
+    return json({ ok: false, reason: 'invalid_request' }, 400);
+  }
+  const { userId } = body as { userId?: string };
+  if (!userId) return json({ ok: false, reason: 'invalid_request' }, 400);
+
+  try {
+    const result = await (await getGateway()).requestVerificationCode(userId);
+    if (result.ok) return json(result);
+    const status = result.reason === 'user_not_found' ? 404
+      : result.reason === 'invalid_request' ? 400
+        : 403;
+    return json(result, status);
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+// ── Verify code and login (unfreeze account) ─────────────────────────────
+
+export async function verifyCodeHandler(request: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await readBody(request);
+  } catch {
+    return json({ ok: false, reason: 'invalid_request' }, 400);
+  }
+  const { userId, code } = body as { userId?: string; code?: string };
+  if (!userId || !code) return json({ ok: false, reason: 'invalid_request' }, 400);
+
+  try {
+    const result = await (await getGateway()).verifyCodeAndLogin({ userId, code });
+    if (result.ok) return json(result);
+    const status = result.reason === 'user_not_found' ? 404
+      : result.reason === 'verification_attempts_exhausted' ? 429
+        : 401;
+    return json(result, status);
   } catch (err) {
     return failure(err);
   }

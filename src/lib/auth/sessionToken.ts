@@ -3,8 +3,8 @@
  *
  * AuthContext owns the session; it mirrors the token here so plain modules
  * (gateway client, chat and voice requests) can send it as X-Session-Token
- * without threading it through props.  A 401 from any of those routes means
- * the session has ended, so they report it and AuthContext logs out.
+ * without threading it through props.  When the server says the session has
+ * ended, those modules report it and AuthContext logs out.
  */
 let token: string | null = null;
 let onUnauthorized: (() => void) | null = null;
@@ -22,7 +22,12 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-/** Call with a response status; a 401 while signed in ends the session. */
-export function reportUnauthorized(status: number): void {
-  if (status === 401 && token) onUnauthorized?.();
+/**
+ * Call with every response from the app's server.  Only a 401 marked
+ * `WWW-Authenticate: Session` (the server's "log in again", see
+ * unauthenticated() in src/server/auth/http.ts) ends the session; other 401s,
+ * such as an expired voice-session token, do not.
+ */
+export function reportUnauthorized(response: Response): void {
+  if (response.status === 401 && response.headers.get('WWW-Authenticate') === 'Session' && token) onUnauthorized?.();
 }

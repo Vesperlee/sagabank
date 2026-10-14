@@ -14,7 +14,9 @@ import {
   selectAuthStores, verifySessionHandler,
 } from '../src/server/auth/http';
 import { RedisLoginChallengeStore, RedisSessionStore } from '../src/server/auth/redisStores';
-import { MemoryLoginChallengeStore, MemoryRateLimitStore, MemorySessionStore, MemoryUserStore } from '../src/server/auth/stores';
+import {
+  MemoryLoginChallengeStore, MemoryRateLimitStore, MemorySessionStore, MemoryUserStore, MemoryVerificationCodeStore,
+} from '../src/server/auth/stores';
 import type { RedisLike } from '../src/server/biometric/redisStores';
 import { createBiometricHandler } from '../src/server/biometric/http';
 import { SimulatedSigner } from '../src/server/biometric/simulatedSigner';
@@ -26,10 +28,31 @@ async function setup() {
   await seedDemoUser(users);
   const gateway = new AuthGateway({
     users, sessions: new MemorySessionStore(() => time), loginChallenges: new MemoryLoginChallengeStore(() => time),
-    rateLimiter: new MemoryRateLimitStore(() => time), now: () => time,
+    rateLimiter: new MemoryRateLimitStore(() => time), verificationCodes: new MemoryVerificationCodeStore(() => time), now: () => time,
   });
   return { gateway, advance: (ms: number) => { time += ms; } };
 }
+
+// ── Account freeze ───────────────────────────────────────────────────────
+
+test('three wrong passwords freeze the account, end its sessions, and only the code unfreezes it', async () => {
+  const { gateway } = await setup();
+  const session = await gateway.loginPassword({ userId: 'demo-user', password: 'demo1234' });
+  assert.ok(session.ok);
+  assert.deepEqual(await gateway.loginPassword({ userId: 'demo-user', password: 'wrong' }), { ok: false, reason: 'wrong_password' });
+  assert.deepEqual(await gateway.loginPassword({ userId: 'demo-user', password: 'wrong' }), { ok: false, reason: 'wrong_password' });
+  assert.deepEqual(await gateway.loginPassword({ userId: 'demo-user', password: 'wrong' }), { ok: false, reason: 'account_frozen' });
+  // Frozen: the right password is refused and the earlier session stops working.
+  assert.deepEqual(await gateway.loginPassword({ userId: 'demo-user', password: 'demo1234' }), { ok: false, reason: 'account_frozen' });
+  assert.deepEqual(await gateway.verifySession(session.token), { ok: false, reason: 'session_invalid' });
+
+  const issued = await gateway.requestVerificationCode('demo-user');
+  assert.ok(issued.ok);
+  assert.deepEqual(await gateway.verifyCodeAndLogin({ userId: 'demo-user', code: 'nope00' }), { ok: false, reason: 'verification_code_invalid' });
+  const unfrozen = await gateway.verifyCodeAndLogin({ userId: 'demo-user', code: issued.demoCode });
+  assert.equal(unfrozen.ok, true);
+  assert.equal((await gateway.loginPassword({ userId: 'demo-user', password: 'demo1234' })).ok, true);
+});
 
 /** A device key enrolled for demo-user, through a signed-in session. */
 async function enrolledDevice(gateway: AuthGateway) {

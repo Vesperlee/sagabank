@@ -5,10 +5,10 @@ import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands'
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
 import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
 import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
-import { independentlyInterpret, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
-import { compareAndVerdict, checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
+import { reviewPlannerDraft, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
+import { checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
 import type { PlannerDraft } from './validatorSchemas';
-import { authenticateRequest, type Authenticated } from './auth/http';
+import { authenticateRequest, unauthenticated, type Authenticated } from './auth/http';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -24,7 +24,7 @@ type ChatInput = {
  * validator could NOT run (fail closed); it is never a judgement about
  * the draft and is worded and logged differently from `mismatch`.
  */
-type ValidatorOutcome = 'verified' | 'mismatch' | 'ambiguity' | 'injection' | 'abnormal' | 'denied' | 'validator_unavailable';
+type ValidatorOutcome = 'verified' | 'corrected' | 'mismatch' | 'ambiguity' | 'injection' | 'abnormal' | 'denied' | 'validator_unavailable';
 
 type ValidatorResult = {
   verdict: 'pass' | 'freeze_ambiguity' | 'freeze_discrepancy' | 'deny';
@@ -363,113 +363,81 @@ function actionToPlannerDraft(action: AgentAction): PlannerDraft {
   }
 }
 
-/** How many messages before the newest one the validator sees (3 exchanges). */
-const VALIDATOR_CONTEXT_MESSAGES = 6;
-
 /**
- * The transcript the validator reads: the newest user message plus the few
- * turns before it, labelled by role.  A multi-turn request ("Send money to
- * Alex Tan" → "How much?" → "25") can only be read with that context.  The
- * validator still never sees the planner's tool call or draft.
- */
-function validatorTranscript(messages: ChatMessage[], latest: string): string {
-  const earlier = messages.slice(0, -1).slice(-VALIDATOR_CONTEXT_MESSAGES)
-    .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`);
-  return earlier.length
-    ? `Earlier conversation (context only):\n${earlier.join('\n')}\n\nLatest user message:\n${latest}`
-    : latest;
-}
-
-/**
- * Run the independent Validator for a critical action (transfer or card change).
- *
- * Uses the same NANOGPT_API_KEY that the Planner already uses — no separate
- * key is needed.  The validator independently re-interprets the raw user
- * transcript and compares its interpretation against the Planner's draft
- * field-by-field.  If the two disagree, the transaction is frozen.
- *
- * Returns the ValidatorResult (verdict + freeze details), or null if the
- * validator could not run (fail-closed: treated as a freeze).
+ * Review the draft in a second GLM call, then validate the corrected action.
+ * `today` is the same Singapore date the planner was given.
  */
 async function runValidator(
-  transcript: string,
+  input: ChatInput,
   action: AgentAction,
   apiKey: string,
   fetchProvider: typeof fetch,
-  balanceCents: number,
-  recentTransfers: RecentTransfer[],
+  signal: AbortSignal,
   today: string,
-): Promise<ValidatorResult> {
+): Promise<ValidatorResult & { reviewedAction?: AgentAction }> {
   const draft = actionToPlannerDraft(action);
-
-  // ── Deterministic abnormal-transfer check (no LLM) ──
-  // Runs before the LLM validator to short-circuit on hard denials.
-  //   1. Proportion denial: amount > 50% of balance → deny outright
-  //      and refer the customer to a live customer service number.
-  //   2. Frequency freeze: too many transfers in a short window →
-  //      freeze for clarification (checked alongside the LLM below).
-  const abnormal = checkAbnormalTransfer(draft, { balanceCents, recentTransfers });
-
-  // Hard denial — skip the LLM validator entirely.
-  if (abnormal.deny) {
-    return {
-      verdict: 'deny' as const,
-      outcome: 'denied',
-      denyReason: abnormal.denyReason,
-      ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-
   let interpretations;
   try {
-    interpretations = await independentlyInterpret(transcript, {
+    signal.throwIfAborted();
+    interpretations = await reviewPlannerDraft({ draft, messages: input.messages }, {
       apiKey,
       fetch: fetchProvider,
-      signal: controller.signal,
+      signal,
       today,
     });
+    signal.throwIfAborted();
   } catch (err) {
-    const classified = classifyValidatorError(err, controller.signal);
-    const reason = classified.kind === 'timeout' ? 'Validator LLM timed out after 15000ms' : classified.message;
+    const classified = classifyValidatorError(err, signal);
     return {
       verdict: 'freeze_discrepancy',
       outcome: 'validator_unavailable',
       errorKind: classified.kind,
-      freezeReason: `validator_unavailable: The independent Validator could not run (${reason}). Transaction frozen — validation must succeed before any action proceeds.`,
-      ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
+      freezeReason: `validator_unavailable: Draft review could not complete (${classified.message}).`,
     };
-  } finally {
-    clearTimeout(timeout);
   }
 
-  const interp = interpretations[0] ?? { intentType: 'no_action' as const };
-  const result = compareAndVerdict(transcript, draft, interp);
+  if (interpretations.some(i => i.injectionDetected)) {
+    return { verdict: 'freeze_discrepancy', outcome: 'injection' };
+  }
+  const interp = interpretations[0];
+  const clarify = (): ValidatorResult => ({
+    verdict: 'freeze_ambiguity', outcome: 'ambiguity',
+    clarifyingQuestion: 'Please restate one transaction with its recipient, account (unless saved), and amount, or specify whether to freeze or unfreeze your card.',
+  });
+  if (interpretations.length !== 1 || interp.intentType !== draft.intentType) return clarify();
+  // Reject contradictory detail objects instead of ignoring extra instructions.
+  const detail = interp.intentType === 'prepare_transfer' ? 'transfer' : 'cardChange';
+  if (Object.keys(interp).some(key => !['intentType', 'injectionDetected', detail].includes(key))) return clarify();
+  const candidate = interp.intentType === 'prepare_transfer'
+    ? { type: 'prepare_transfer', transfer: interp.transfer }
+    : { type: 'prepare_card_change', frozen: interp.cardChange?.frozen };
+  if (!isAgentAction(candidate) || !isCriticalAction(candidate)) return clarify();
+  if (candidate.type === 'prepare_transfer' && candidate.transfer.amountCents > input.balanceCents) {
+    return { verdict: 'deny', outcome: 'denied', denyReason: 'This amount is more than your available balance.' };
+  }
+  // Apply all business checks to the final draft, including model corrections.
+  const abnormal = checkAbnormalTransfer(actionToPlannerDraft(candidate), {
+    balanceCents: input.balanceCents, recentTransfers: input.recentTransfers ?? [],
+  });
+  if (abnormal.deny) {
+    return { verdict: 'deny', outcome: 'denied', denyReason: abnormal.denyReason,
+      ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}) };
+  }
 
-  // If the LLM validator passed but the abnormal check flagged, freeze.
-  if (result.verdict === 'pass' && abnormal.flagged) {
+  if (abnormal.flagged) {
     return {
       verdict: 'freeze_discrepancy',
       outcome: 'abnormal',
       freezeReason: `Abnormal transfer pattern detected: ${abnormal.reasons.join(' ')}`,
       clarifyingQuestion: `I've flagged this transfer for security review. ${abnormal.reasons.join(' ')}\n\nCould you confirm this transfer is intentional? If so, please try again shortly or contact support.`,
-      field_checks: result.field_checks,
       abnormalReasons: abnormal.reasons,
     };
   }
 
-  const outcome: ValidatorOutcome = interpretations.some(i => i.injectionDetected)
-    ? 'injection'
-    : result.verdict === 'pass' ? 'verified' : result.verdict === 'freeze_ambiguity' ? 'ambiguity' : 'mismatch';
   return {
-    verdict: result.verdict,
-    outcome,
-    freezeReason: result.freezeReason,
-    clarifyingQuestion: result.clarifyingQuestion,
-    field_checks: result.field_checks,
-    ...(abnormal.flagged ? { abnormalReasons: abnormal.reasons } : {}),
+    verdict: 'pass',
+    outcome: JSON.stringify(action) === JSON.stringify(candidate) ? 'verified' : 'corrected',
+    reviewedAction: candidate,
   };
 }
 
@@ -516,6 +484,7 @@ function validationReply(validation: ValidatorResult): string {
 
 const VALIDATOR_LOG_EVENT = {
   verified: 'validator_verified',
+  corrected: 'validator_corrected',
   mismatch: 'validator_mismatch',
   ambiguity: 'validator_ambiguity',
   injection: 'validator_injection',
@@ -580,7 +549,9 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
       if (!hasExactKeys(args, ['recipient', 'account', 'amount', 'note']) ||
         typeof args.recipient !== 'string' || typeof args.account !== 'string' ||
         typeof args.amount !== 'string' || typeof args.note !== 'string') return null;
-      const validated = validateTransfer({ recipient: args.recipient, account: args.account, amount: args.amount, note: args.note }, input.balanceCents);
+      // Check draft shape now; the real balance is checked after review so an
+      // incorrect planner amount can still be corrected by the second model.
+      const validated = validateTransfer({ recipient: args.recipient, account: args.account, amount: args.amount, note: args.note }, Number.MAX_SAFE_INTEGER);
       if (!validated.valid) {
         return { reply: `I couldn't prepare that transfer. ${Object.values(validated.errors).join(' ')} No money has been sent.` };
       }
@@ -604,7 +575,6 @@ function interpretCall(call: Record<string, unknown>, input: ChatInput): ChatRep
     }
     case 'prepare_card_change': {
       if (!hasExactKeys(args, ['frozen']) || typeof args.frozen !== 'boolean') return null;
-      if (input.frozen === args.frozen) return { reply: `Your demo card is already ${args.frozen ? 'frozen' : 'active'}.` };
       action = { type: 'prepare_card_change', frozen: args.frozen };
       break;
     }
@@ -676,7 +646,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
     } catch {
       return json({ error: 'Your sign-in could not be checked. Please try again shortly.' }, 503);
     }
-    if (!auth) return json({ error: 'Please log in again.' }, 401);
+    if (!auth) return unauthenticated();
     if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
       return json({ error: 'Send a JSON chat request.' }, 415);
     }
@@ -734,7 +704,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
     }
 
     const directReply = resolveChatCommand(input.messages.at(-1)!.content, input);
-    if (directReply) return json(directReply);
+    if (directReply && !isCriticalAction(directReply.action)) return json(directReply);
     const key = apiKey()?.trim();
     if (!key) return json({ error: 'AI chat needs an API key in the server configuration.' }, 503);
 
@@ -795,23 +765,10 @@ export function createChatHandler(options: HandlerOptions = {}) {
         return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
       }
 
-      // ── Dual-model validation for critical actions ──
-      // After the Planner (GLM-5.3) returns a critical action (transfer or
-      // card change), the server automatically runs the independent Validator
-      // (same GLM-5.3 model, separate call with no access to the Planner's
-      // draft) and compares the two interpretations field-by-field.  This
-      // uses the same NANOGPT_API_KEY — no separate key is needed.
-      //
-      // If the validator freezes, the action is withheld and the freeze
-      // reason + clarifying question are returned in the reply text instead.
-      // If the validator passes, the action proceeds to the approval screen
-      // and the validation result is included for transparency.
-      // Routing (src/lib/validatorRouting.ts): ONLY a critical_action reaches
-      // the validator.  Text responses, read-only actions (open_page), the
-      // savings-goal update, out_of_scope and flagged replies never do.
+      // A second GLM 5.3 Thinking call reviews the draft and conversation.
+      // Only the checked final action and its regenerated summary reach the UI.
       if (requiresValidation(classifyReplyRoute(reply)) && isCriticalAction(reply.action)) {
-        const transcript = validatorTranscript(input.messages, sanitizeResult.sanitized);
-        const validation = await runValidator(transcript, reply.action, key, fetchProvider, input.balanceCents, input.recentTransfers ?? [], today);
+        const { reviewedAction, ...validation } = await runValidator(input, reply.action, key, fetchProvider, controller.signal, today);
         logValidatorEvent(VALIDATOR_LOG_EVENT[validation.outcome], {
           sessionId,
           intentType: reply.action.type,
@@ -822,10 +779,14 @@ export function createChatHandler(options: HandlerOptions = {}) {
             ? { mismatchedFields: validation.field_checks?.filter(c => !c.match).map(c => c.field) ?? [] }
             : {}),
         });
-        if (validation.verdict !== 'pass') {
+        if (validation.verdict !== 'pass' || !reviewedAction) {
           return json({ reply: validationReply(validation), validation });
         }
-        return json({ ...reply, validation });
+        controller.signal.throwIfAborted();
+        if (reviewedAction.type === 'prepare_card_change' && input.frozen === reviewedAction.frozen) {
+          return json({ reply: `Your demo card is already ${reviewedAction.frozen ? 'frozen' : 'active'}.`, validation });
+        }
+        return json({ ...actionReply(reviewedAction), validation });
       }
 
       return json(reply);

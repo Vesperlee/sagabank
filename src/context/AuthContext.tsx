@@ -1,31 +1,38 @@
 /**
  * Authentication context.
  *
- * Manages the user's session state: loading, unauthenticated, or authenticated.
- * Provides login (password + biometric), session verification, and logout.
+ * Manages the user's session state: unauthenticated, authenticated, or
+ * frozen (too many failed logins).  Provides login (password + biometric),
+ * verification code recovery, and logout.
  *
  * The session userId is exposed so the biometric transaction gateway can bind
  * critical-action challenges to the SAME identity that was verified at login.
  * This ensures a transfer can only be signed under the logged-in user.
  *
- * Session token persistence: stored in localStorage on web.  On native, we
- * use AsyncStorage via a dynamic import to avoid bundling issues on web.
- * A production native app should use expo-secure-store instead.
+ * Security: the session token lives only in React state (in-memory).  It is
+ * NOT persisted to localStorage or AsyncStorage.  This means that every page
+ * reload clears the token, forcing the user to log in again.  This is an
+ * intentional security feature: a page refresh or accidental closure always
+ * returns to the login screen, preventing stale session reuse.
  */
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  describeAuthFailure, enrollBiometricLogin, getBiometricChallenge, loginWithBiometric, loginWithPassword, logout, verifySession,
+  describeAuthFailure, enrollBiometricLogin, getBiometricChallenge, loginWithBiometric, loginWithPassword, logout, requestVerificationCode, verifyCodeAndLogin,
 } from '../lib/auth/authClient';
 import { setSessionToken, setUnauthorizedHandler } from '../lib/auth/sessionToken';
 import { createWebCryptoMockSigner } from '../lib/biometric/webCryptoMockSigner';
 
-export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
+export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated' | 'frozen';
 
 export type AuthState = {
   status: AuthStatus;
   userId: string | null;
   displayName: string | null;
   token: string | null;
+  /** The masked phone number for the frozen account (for display). */
+  maskedPhone: string | null;
+  /** Demo verification code (shown only in demo mode). */
+  demoCode: string | null;
   /** Log in with userId + password. */
   login: (userId: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   /** Log in with fingerprint biometric. */
@@ -34,64 +41,15 @@ export type AuthState = {
   enrollBiometric: () => Promise<{ ok: boolean; error?: string }>;
   /** Log out and invalidate the session. */
   logout: () => Promise<void>;
+  /** Request a verification code for a frozen account. */
+  requestCode: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Verify a code and log in (unfreezes the account). */
+  verifyCode: (userId: string, code: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Reset back to the login screen from the frozen state. */
+  resetFrozen: () => void;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
-
-const STORAGE_KEY = 'digibank_session_token';
-const USERID_KEY = 'digibank_session_userId';
-
-// ── Storage helpers (web localStorage / native AsyncStorage) ──────────────
-
-async function saveSession(token: string, userId: string): Promise<void> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, token);
-      window.localStorage.setItem(USERID_KEY, userId);
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        await AsyncStorage.setItem(STORAGE_KEY, token);
-        await AsyncStorage.setItem(USERID_KEY, userId);
-      }
-    }
-  } catch { /* non-critical */ }
-}
-
-async function loadStoredSession(): Promise<{ token: string; userId: string } | null> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const token = window.localStorage.getItem(STORAGE_KEY);
-      const userId = window.localStorage.getItem(USERID_KEY);
-      if (token && userId) return { token, userId };
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        const [token, userId] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEY),
-          AsyncStorage.getItem(USERID_KEY),
-        ]);
-        if (token && userId) return { token, userId };
-      }
-    }
-  } catch { /* non-critical */ }
-  return null;
-}
-
-async function clearStoredSession(): Promise<void> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(USERID_KEY);
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        await AsyncStorage.removeItem(STORAGE_KEY);
-        await AsyncStorage.removeItem(USERID_KEY);
-      }
-    }
-  } catch { /* non-critical */ }
-}
 
 // ── Fingerprint scanner (expo-local-authentication) ────────────────────────
 
@@ -113,36 +71,17 @@ async function scanFingerprint(promptMessage: string): Promise<boolean> {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [status, setStatus] = useState<AuthStatus>('loading');
+  const [status, setStatus] = useState<AuthStatus>('unauthenticated');
   const [userId, setUserId] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [maskedPhone, setMaskedPhone] = useState<string | null>(null);
+  const [demoCode, setDemoCode] = useState<string | null>(null);
 
-  // On mount: check for a stored session token and verify it with the server.
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const stored = await loadStoredSession();
-      if (!active) return;
-      if (!stored) {
-        setStatus('unauthenticated');
-        return;
-      }
-      const result = await verifySession(stored.token);
-      if (!active) return;
-      if (result.ok) {
-        setSessionToken(stored.token);
-        setToken(stored.token);
-        setUserId(result.userId);
-        setDisplayName(result.displayName);
-        setStatus('authenticated');
-      } else {
-        await clearStoredSession();
-        setStatus('unauthenticated');
-      }
-    })();
-    return () => { active = false; };
-  }, []);
+  // Security feature: do NOT persist the session across page reloads.
+  // When the page is reloaded, the user must log in again.  The token
+  // lives only in React state (in-memory), so it is lost on refresh.
+  // This ensures a reload always returns to the login screen.
 
   const login = useCallback(async (uid: string, password: string): Promise<{ ok: boolean; error?: string }> => {
     const result = await loginWithPassword(uid, password);
@@ -152,8 +91,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserId(result.userId);
       setDisplayName(result.displayName);
       setStatus('authenticated');
-      await saveSession(result.token, result.userId);
       return { ok: true };
+    }
+    // If the account is frozen, transition to the frozen state.
+    if (result.reason === 'account_frozen') {
+      setUserId(uid);
+      setMaskedPhone(null);
+      setDemoCode(null);
+      setStatus('frozen');
+      // Auto-request a verification code so the UI can display it immediately.
+      const codeResult = await requestVerificationCode(uid);
+      if (codeResult.ok) {
+        setMaskedPhone(codeResult.maskedPhone);
+        setDemoCode(codeResult.demoCode);
+      }
+      return { ok: false, error: describeAuthFailure('account_frozen') };
     }
     return { ok: false, error: describeAuthFailure(result.reason) };
   }, []);
@@ -230,8 +182,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserId(loginResult.userId);
       setDisplayName(loginResult.displayName);
       setStatus('authenticated');
-      await saveSession(loginResult.token, loginResult.userId);
       return { ok: true };
+    }
+    // If the account is frozen, transition to the frozen state.
+    if (loginResult.reason === 'account_frozen') {
+      setUserId(uid);
+      setMaskedPhone(null);
+      setDemoCode(null);
+      setStatus('frozen');
+      const codeResult = await requestVerificationCode(uid);
+      if (codeResult.ok) {
+        setMaskedPhone(codeResult.maskedPhone);
+        setDemoCode(codeResult.demoCode);
+      }
+      return { ok: false, error: describeAuthFailure('account_frozen') };
     }
     return { ok: false, error: describeAuthFailure(loginResult.reason) };
   }, []);
@@ -242,8 +206,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(null);
     setUserId(null);
     setDisplayName(null);
+    setMaskedPhone(null);
+    setDemoCode(null);
     setStatus('unauthenticated');
-    await clearStoredSession();
   }, []);
 
   const logoutFn = useCallback(async (): Promise<void> => {
@@ -253,14 +218,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await endSession();
   }, [token, endSession]);
 
-  // Any server route answering 401 means the session expired or was revoked.
+  // The server says the session ended (expired, or the account was frozen).
   useEffect(() => {
     setUnauthorizedHandler(() => { void endSession(); });
     return () => setUnauthorizedHandler(null);
   }, [endSession]);
 
+  const requestCode = useCallback(async (uid: string): Promise<{ ok: boolean; error?: string }> => {
+    const result = await requestVerificationCode(uid);
+    if (result.ok) {
+      setMaskedPhone(result.maskedPhone);
+      setDemoCode(result.demoCode);
+      return { ok: true };
+    }
+    return { ok: false, error: describeAuthFailure(result.reason) };
+  }, []);
+
+  const verifyCode = useCallback(async (uid: string, code: string): Promise<{ ok: boolean; error?: string }> => {
+    const result = await verifyCodeAndLogin({ userId: uid, code });
+    if (result.ok) {
+      setSessionToken(result.token);
+      setToken(result.token);
+      setUserId(result.userId);
+      setDisplayName(result.displayName);
+      setMaskedPhone(null);
+      setDemoCode(null);
+      setStatus('authenticated');
+      return { ok: true };
+    }
+    return { ok: false, error: describeAuthFailure(result.reason) };
+  }, []);
+
+  const resetFrozen = useCallback(() => {
+    setUserId(null);
+    setMaskedPhone(null);
+    setDemoCode(null);
+    setStatus('unauthenticated');
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ status, userId, displayName, token, login, loginWithFingerprint, enrollBiometric, logout: logoutFn }}>
+    <AuthContext.Provider value={{ status, userId, displayName, token, maskedPhone, demoCode, login, loginWithFingerprint, enrollBiometric, logout: logoutFn, requestCode, verifyCode, resetFrozen }}>
       {children}
     </AuthContext.Provider>
   );

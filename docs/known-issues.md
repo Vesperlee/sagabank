@@ -11,6 +11,7 @@ neither model knowing today's date.
 
 | # | Issue | Where |
 |---|---|---|
+| 26 | `/api/auth/request-code` returns the unfreeze code (`demoCode`) to anyone who asks, so anyone can unfreeze any frozen account. Anyone can also freeze any account with 3 wrong passwords. Acceptable only while the code stands in for an SMS in the demo | `AuthGateway.requestVerificationCode`, `src/server/auth/http.ts` |
 | 5 | Biometric prompts fail open: if `expo-local-authentication` can't load or throws, the check returns `true` | `scanFingerprint` (`AuthContext.tsx`), `scanFaceId` (`BiometricContext.tsx`) |
 | 6 | Passwords are hashed with a single SHA-256 pass; different errors for unknown user vs wrong password reveal valid user IDs | `src/server/auth/stores.ts`, `gateway.ts` |
 
@@ -18,6 +19,7 @@ neither model knowing today's date.
 
 | # | Issue | Where |
 |---|---|---|
+| 27 | Recurring transfers requested in chat always come back as "please restate": the draft reviewer only handles regular transfers and card changes | `runValidator` in `chat.ts`, review prompt in `validatorInterpret.ts` |
 | 7 | Fingerprint login always fails: a new key pair is generated on every login, so the signature never matches the enrolled key | `AuthContext.loginWithFingerprint` / `enrollBiometric` |
 | 11 | The recurring form's default start date uses UTC, so before 08:00 SGT it pre-fills yesterday and then rejects it | `todayISO()` in `RecurringTransferModal.tsx` |
 | 12 | Recurring transfers never recur: the first payment is taken immediately (even for a future start date), and nothing schedules later ones | `commitWithReceipt`; `computeNextRecurrenceDate` is unused |
