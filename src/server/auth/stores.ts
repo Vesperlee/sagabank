@@ -185,8 +185,12 @@ export class MemoryRateLimitStore implements RateLimitStore {
     }
     r.failedAttempts++;
     r.lastAttempt = now;
-    if (r.failedAttempts > config.maxAttempts) {
-      const backoffExp = r.failedAttempts - config.maxAttempts;
+    // Freeze/lock when failedAttempts REACHES maxAttempts (not after exceeding it).
+    // With maxAttempts=3, the 3rd failure triggers the lock and the gateway
+    // freezes the account.  Using >= instead of > fixes the off-by-one that
+    // allowed login to succeed on the 4th attempt.
+    if (r.failedAttempts >= config.maxAttempts) {
+      const backoffExp = r.failedAttempts - config.maxAttempts + 1;
       const lockMs = Math.min(config.baseLockMs * Math.pow(2, backoffExp - 1), config.maxLockMs);
       r.lockedUntil = now + lockMs;
       return lockMs;

@@ -92,6 +92,7 @@ export async function loginHandler(request: Request): Promise<Response> {
     return json(result);
   }
   const status = result.reason === 'rate_limited' ? 429
+    : result.reason === 'account_frozen' ? 403
     : result.reason === 'user_not_found' || result.reason === 'wrong_password' ? 401
       : 400;
   return json(result, status);
@@ -127,6 +128,7 @@ export async function biometricLoginHandler(request: Request): Promise<Response>
     return json(result);
   }
   const status = result.reason === 'rate_limited' ? 429
+    : result.reason === 'account_frozen' ? 403
     : result.reason === 'biometric_not_enrolled' ? 404
       : 401;
   return json(result, status);
