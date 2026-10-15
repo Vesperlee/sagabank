@@ -114,7 +114,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                     <View style={styles.divider} />
                     <Detail label="Fee" value="SGD 0.00" />
                     <Detail label={stockOrder.side === 'buy' ? 'Total cost' : 'Total proceeds'} value={`SGD ${formatMoney(stockSgd)}`} strong />
-                    <Detail label="Price held" value={priceSecondsLeft > 0 ? `${priceSecondsLeft} s` : 'Expired: ask digi again or use Invest'} />
+                    <Detail label="Price held" value={priceSecondsLeft > 0 ? `${priceSecondsLeft} s` : 'Expired: ask Saga again or use Invest'} />
                   </View>
                 </> : request?.action.type === 'prepare_card_change' ? <>
                   <Text style={styles.amountLabel}>DEMO CARD CHANGE</Text>

@@ -45,7 +45,7 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 - Desktop sidebar, mobile bottom navigation, responsive cards, safe-area handling, and scrolling keyboard-aware modals.
 - Transfer validation for required fields, invalid decimal input, positive amounts, account format, and insufficient funds.
 - Integer-cent arithmetic, a review step, a guarded confirmation, and a demo receipt.
-- GLM 5.3 Flash chat (with a GLM 5.3 Thinking draft reviewer) through a server-only NanoGPT API endpoint, with loading, retry, conversation history across menus, and a new-chat control.
+- DeepSeek V4.1 Flash chat (with a GLM 5.3 Thinking draft reviewer) through a server-only NanoGPT API endpoint, with loading, retry, conversation history across menus, and a new-chat control.
 - Validated agent actions for opening pages, preparing transfers, and preparing card freeze/unfreeze requests.
 - Editable savings goal name and target shared by the dashboard and chat, with validated amounts and live progress.
 - Notification summaries in chat use the same notification records as the bell, without opening it or marking items read.
@@ -97,9 +97,9 @@ Environment (see `.env.example`):
 
 For local development, copy `.env.example` to `.env.local`, set `NANOGPT_API_KEY` to your NanoGPT API key, and restart Expo. This file is excluded from Git and EAS source uploads, so it is not available to the GitHub deployment workflow. Never put the key in an `EXPO_PUBLIC_` variable, client code, or a source archive.
 
-The NanoGPT account must have API billing/quota and access to `z-ai/glm-5.3-flash` (main chat) and `z-ai/glm-5.3:thinking` (draft reviewer). Voice uses the separate Tencent credentials described below.
+The NanoGPT account must have API billing/quota and access to `deepseek/deepseek-v4.1-flash` (main chat) and `z-ai/glm-5.3:thinking` (draft reviewer). Voice uses the separate Tencent credentials described below.
 
-The browser sends `POST /api/chat` to the Expo server. Only the server reads the key and calls `https://nano-gpt.com/api/v1/chat/completions`. The main chat model is fixed to `z-ai/glm-5.3-flash`; the draft reviewer uses `z-ai/glm-5.3:thinking`. Its tool calls are validated on the server and again in the client before they open a menu or prepare an approval request. Approval and execution are never exposed as model tools. No SDK installation is needed.
+The browser sends `POST /api/chat` to the Expo server. Only the server reads the key and calls `https://nano-gpt.com/api/v1/chat/completions`. The main chat model is fixed to `deepseek/deepseek-v4.1-flash`; the draft reviewer uses `z-ai/glm-5.3:thinking`. Its tool calls are validated on the server and again in the client before they open a menu or prepare an approval request. Approval and execution are never exposed as model tools. No SDK installation is needed.
 
 Each user message can contain up to 2,000 characters. The app sends up to 19 recent messages and drops oldest complete turns when the conversation exceeds 24,000 characters. The server limits response length, times out after 45 seconds, and applies a local demo budget of 30 requests per minute and three concurrent requests per process. API errors appear in the chat with a retry option; failed requests are excluded from later conversation history.
 

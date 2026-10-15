@@ -35,22 +35,67 @@ import {
 
 const MAX_BODY_BYTES = 8 * 1024;
 
-const holder = globalThis as typeof globalThis & { __sagabankAuthGateway?: AuthGateway; __sagabankAuthSeeded?: boolean };
+type AuthStores = {
+  kind: 'redis' | 'local' | 'unavailable';
+  users: UserStore;
+  sessions: SessionStore;
+  loginChallenges: LoginChallengeStore;
+  rateLimiter: RateLimitStore;
+  verificationCodes: VerificationCodeStore;
+};
 
-function getGateway(): AuthGateway {
-  if (!holder.__sagabankAuthGateway) {
-    const users = new MemoryUserStore();
-    const sessions = new MemorySessionStore();
-    const rateLimiter = new MemoryRateLimitStore();
-    holder.__sagabankAuthGateway = new AuthGateway({ users, sessions, rateLimiter });
+const unavailable = (): never => { throw new StoreUnavailableError('Auth store is not configured.'); };
 
-    // Seed demo user if not already done
-    if (!holder.__sagabankAuthSeeded) {
-      holder.__sagabankAuthSeeded = true;
-      void seedDemoUser(users);
-    }
+/** Same selection rules as the biometric gateway's selectStores(). */
+export function selectAuthStores(env: Record<string, string | undefined> = process.env, makeRedis?: (url: string, token: string) => RedisLike): AuthStores {
+  const url = env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const mode = env.BIOMETRIC_STORE?.trim().toLowerCase();
+  const local = (): AuthStores => ({
+    kind: 'local', users: new MemoryUserStore(), sessions: new MemorySessionStore(), loginChallenges: new MemoryLoginChallengeStore(),
+    rateLimiter: new MemoryRateLimitStore(), verificationCodes: new MemoryVerificationCodeStore(),
+  });
+  if (mode === 'local') return local();
+  if (url && token) {
+    const redis = (makeRedis ?? createUpstashClient)(url, token);
+    return {
+      kind: 'redis', users: new RedisUserStore(redis), sessions: new RedisSessionStore(redis), loginChallenges: new RedisLoginChallengeStore(redis),
+      rateLimiter: new RedisRateLimitStore(redis), verificationCodes: new RedisVerificationCodeStore(redis),
+    };
   }
-  return holder.__digibankAuthGateway;
+  if (mode === 'redis' || url || token) {
+    return {
+      kind: 'unavailable',
+      users: { get: async () => unavailable(), put: async () => unavailable() },
+      sessions: { get: async () => unavailable(), put: async () => unavailable(), delete: async () => unavailable() },
+      loginChallenges: { put: async () => unavailable(), take: async () => unavailable() },
+      rateLimiter: { checkLock: async () => unavailable(), recordFailure: async () => unavailable(), reset: async () => unavailable() },
+      verificationCodes: { put: async () => unavailable(), get: async () => unavailable(), delete: async () => unavailable(), incrementAttempt: async () => unavailable() },
+    };
+  }
+  return local();
+}
+
+const holder = globalThis as typeof globalThis & { __sagabankAuthGateway?: { gateway: AuthGateway; seeded: Promise<void> } };
+
+/**
+ * Process-wide gateway (each API route is bundled separately, so share it via
+ * globalThis).  Every caller awaits the demo-user seed, so the first login
+ * never races it.
+ */
+async function getGateway(): Promise<AuthGateway> {
+  if (!holder.__sagabankAuthGateway) {
+    const { users, sessions, loginChallenges, rateLimiter, verificationCodes } = selectAuthStores();
+    const gateway = new AuthGateway({ users, sessions, loginChallenges, rateLimiter, verificationCodes });
+    // Seeding retries on the next request if the store was unavailable.
+    const seeded = seedDemoUser(users).catch((err) => {
+      holder.__sagabankAuthGateway = undefined;
+      throw err;
+    });
+    holder.__sagabankAuthGateway = { gateway, seeded };
+  }
+  await holder.__sagabankAuthGateway.seeded;
+  return holder.__sagabankAuthGateway.gateway;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {

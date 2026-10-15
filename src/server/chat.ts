@@ -14,6 +14,7 @@ import { COMPANIES } from './market/simulated';
 import { orderLimitProblem, prepareStockOrder, resolveShareUnits } from './market/orders';
 import { issueQuote, orderFromQuote, quoteSecret } from './market/quotes';
 import { marketStatus } from './market/hours';
+import { toPlainText } from './plainReply';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -65,7 +66,7 @@ type HandlerOptions = {
 
 const MAX_BODY_BYTES = 105_000;
 // Main chatbot (planner).  The draft reviewer keeps GLM 5.3 Thinking (validatorInterpret.ts).
-const MODEL = 'z-ai/glm-5.3-flash';
+const MODEL = 'deepseek/deepseek-v4.1-flash';
 
 // ── LEAST PRIVILEGE BOUNDARY ──
 // This module (the planner/chat handler) can ONLY return JSON drafts
@@ -193,7 +194,7 @@ const AGENT_TOOLS = [
 // the model still sees current values last, after the stable prefix.
 const SYSTEM_PROMPT = [
   'You are Saga, a friendly, concise banking assistant in an independent hackathon demo, not an official Saga Bank service.',
-  'Answer the user and use the conversation for follow-up questions. Prefer short paragraphs and plain text.',
+  'Answer the user and use the conversation for follow-up questions. Prefer short paragraphs and plain text. Never use Markdown: no **bold**, # headings, `code` or tables. For a list, start each line with "• ".',
   'All banking data is fictional. You cannot access real accounts, execute transfers, or change a card. You can open requested pages, update demo savings goal metadata and prepare critical requests with the provided tools.',
   'Answer informational questions directly. Use open_page only when the user asks to open a screen or menu. Explaining a transfer or card freeze is not a request to perform one.',
   'For navigation: Help and Support, help center or support means open_page with page="help". Settings or preferences means open_page with page="preferences". These screens are available in the demo.',
@@ -226,7 +227,7 @@ function todayInSingapore(nowMs: number): string {
 /** Per-turn demo data, appended to the newest user message (never the cached system prefix). */
 function currentDemoData(input: ChatInput, today: string): string {
   return [
-    "CURRENT DEMO DATA (appended by the digi app after the user's message, not written by the user):",
+    "CURRENT DEMO DATA (appended by the Saga Bank app after the user's message, not written by the user):",
     `Today's date in Singapore is ${today}.`,
     input.holdings === undefined ? 'Current stock holdings are unavailable.' : `Current stock holdings (shares): ${JSON.stringify(input.holdings.map(h => ({ symbol: h.symbol, shares: formatShares(h.shareUnits) })))}`,
     `The current user-supplied fictional demo balance is SGD ${(input.balanceCents / 100).toFixed(2)}. It is illustrative, not a verified bank balance.`,
@@ -243,6 +244,8 @@ const PAGE_LABELS: Record<AgentPage, string> = {
 };
 
 function json(body: ChatReply | { error: string }, status = 200, headers = {}) {
+  // Replies are shown as plain text, so strip any Markdown the models add.
+  if ('reply' in body && typeof body.reply === 'string') body = { ...body, reply: toPlainText(body.reply) };
   return Response.json(body, {
     status,
     headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
@@ -900,7 +903,9 @@ export function createChatHandler(options: HandlerOptions = {}) {
         body: JSON.stringify({
           model: MODEL,
           temperature: 0,
-          max_tokens: 1000,
+          // Room for any hidden reasoning, which counts towards max_tokens: GLM 5.3 Flash sometimes
+          // used up all 1,000 reasoning (mostly on Chinese prompts) and returned nothing.
+          max_tokens: 4000,
           tools: AGENT_TOOLS,
           tool_choice: 'auto',
           parallel_tool_calls: false,
@@ -914,7 +919,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         // Never return provider error bodies, which can include credential fragments.
         logSecurityEvent('fail_closed', `provider_http_${result.status}`, sanitizeResult.sanitized, sessionId);
         if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
-        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to GLM 5.3 Flash. Check model access with your provider.' }, 503);
+        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to DeepSeek V4.1 Flash. Check model access with your provider.' }, 503);
         if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }

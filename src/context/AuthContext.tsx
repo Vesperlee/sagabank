@@ -52,61 +52,6 @@ export type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-const STORAGE_KEY = 'sagabank_session_token';
-const USERID_KEY = 'sagabank_session_userId';
-
-// ── Storage helpers (web localStorage / native AsyncStorage) ──────────────
-
-async function saveSession(token: string, userId: string): Promise<void> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, token);
-      window.localStorage.setItem(USERID_KEY, userId);
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        await AsyncStorage.setItem(STORAGE_KEY, token);
-        await AsyncStorage.setItem(USERID_KEY, userId);
-      }
-    }
-  } catch { /* non-critical */ }
-}
-
-async function loadStoredSession(): Promise<{ token: string; userId: string } | null> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const token = window.localStorage.getItem(STORAGE_KEY);
-      const userId = window.localStorage.getItem(USERID_KEY);
-      if (token && userId) return { token, userId };
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        const [token, userId] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEY),
-          AsyncStorage.getItem(USERID_KEY),
-        ]);
-        if (token && userId) return { token, userId };
-      }
-    }
-  } catch { /* non-critical */ }
-  return null;
-}
-
-async function clearStoredSession(): Promise<void> {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(USERID_KEY);
-    } else {
-      const AsyncStorage = await import('@react-native-async-storage/async-storage' as string).catch(() => null);
-      if (AsyncStorage) {
-        await AsyncStorage.removeItem(STORAGE_KEY);
-        await AsyncStorage.removeItem(USERID_KEY);
-      }
-    }
-  } catch { /* non-critical */ }
-}
-
 // ── Fingerprint scanner (expo-local-authentication) ────────────────────────
 
 /** Native: the system fingerprint prompt, failing closed.  Web: the user's tap on the button is the gate. */

@@ -22,8 +22,8 @@ and as an Android/iOS app. The same project also contains the backend: Expo Rout
 └───────┬──────────────────────┬──────────────────────────┬──────────────────────┘
         │                      │                          │
    NanoGPT API           Upstash Redis              Tencent Cloud
-   (GLM-5.3 Flash planner (device keys, challenges,  (ASR / TTS)
-    and validator)        receipts, audit log)
+   (DeepSeek planner,     (device keys, challenges,  (ASR / TTS)
+    GLM-5.3 reviewer)     receipts, audit log)
 ```
 
 ## Provider tree

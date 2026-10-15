@@ -60,8 +60,8 @@ test('sends bounded history and fictional balance to the fixed NanoGPT model, wi
       assert.equal(headers.get('Authorization'), `Bearer ${testKey}`);
       assert.equal(headers.get('Content-Type'), 'application/json');
       const payload = JSON.parse(String(init?.body));
-      assert.equal(payload.model, 'z-ai/glm-5.3-flash');
-      assert.equal(payload.max_tokens, 1000);
+      assert.equal(payload.model, 'deepseek/deepseek-v4.1-flash');
+      assert.equal(payload.max_tokens, 4000);
       assert.equal(payload.parallel_tool_calls, false);
       assert.equal(payload.tool_choice, 'auto');
       assert.deepEqual(payload.tools.map((tool: { function: { name: string } }) => tool.function.name), expectedTools);

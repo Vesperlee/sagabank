@@ -34,6 +34,7 @@ neither model knowing today's date; recurring transfers from chat always being a
 | 23 | `outcome: 'injection'` can be logged while the verdict, taken from the first interpretation only, is still `pass` | `runValidator` |
 | 24 | Scope keywords match inside words ("pin" in "shopping", "card" in "discard") | `scopeEnforcer.ts` |
 | 25 | `commitWithReceipt` redeems the receipt before its final balance re-check, so a failed re-check uses up the receipt | `BankContext.tsx` |
+| 29 | Chinese chat messages are refused as off-topic: the scope check only knows English banking keywords. They reach the AI only as replies to the assistant's own question. Chinese jailbreak phrases are flagged | `scopeEnforcer.ts` |
 
 ## Housekeeping
 

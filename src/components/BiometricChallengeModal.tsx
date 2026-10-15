@@ -37,6 +37,8 @@ export type BiometricChallengeModalProps = {
 const IS_WEB = Platform.OS === 'web';
 type Stage = 'camera' | 'cameraFailed' | 'scanning' | 'success' | 'failed';
 const INITIAL_STAGE: Stage = IS_WEB ? 'camera' : 'scanning';
+/** Web: how long the camera "scans" before signing (presentation only; no recognition runs). */
+export const WEB_FACE_SCAN_MS = 5000;
 
 type StatusStep = { label: string; done: boolean; active: boolean };
 
@@ -84,6 +86,10 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
     // On native this triggers the real Face ID / fingerprint scanner.
     // On web the authenticate function resolves after the user interacts.
     // Fail closed: no draft means nothing to sign.
+    // Web: hold on the camera preview for a few seconds so the face check
+    // reads as a scan.  The challenge is requested after this, so the wait
+    // doesn't use up its lifetime.
+    if (IS_WEB) await delay(WEB_FACE_SCAN_MS);
     const authResult: BiometricAuthResult = draft
       ? await authenticate(actionLabel, draft)
       : { success: false, reason: 'Nothing to verify. Nothing was changed.', receipt: null, mock: false };
@@ -280,7 +286,8 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
                         style: { width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' },
                       })}
                     </View>
-                    <Text style={styles.scanTitle}>Camera on: verifying…</Text>
+                    <Text style={styles.scanTitle}>Scanning your face…</Text>
+                    <Text style={styles.scanSubtitle}>Keep your face in the frame.</Text>
                     <Text style={styles.demoCameraNote}>Demo face check: camera only, no face recognition. No images are saved or sent.</Text>
                   </View>
                 )}

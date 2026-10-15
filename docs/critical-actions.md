@@ -32,7 +32,7 @@ Applies only when the action starts in chat. Each step can end the request:
    together with the reply, so short answers like "25" stay in scope.
 4. **Deterministic commands** (`resolveChatCommand`, `src/lib/chatCommands.ts`): common requests
    (open a page, unfreeze, summarise notifications) are answered without calling the LLM.
-5. **Planner LLM**: NanoGPT `z-ai/glm-5.3-flash` with strict function tools (`AGENT_TOOLS`).
+5. **Planner LLM**: NanoGPT `deepseek/deepseek-v4.1-flash` with strict function tools (`AGENT_TOOLS`).
    The newest user message is wrapped in `<user_input>` delimiters (instruction isolation), and the
    current demo data, including today's date in Singapore, is appended after it. The system prompt
    stays static so it can be cached.
@@ -85,7 +85,7 @@ execute(challengeId, draft, signature) ──► take challenge (single use), ch
 
 - The challenge is bound to the **exact draft**: changing one cent after signing gives `draft_mismatch`.
 - Challenges and receipts are consumed atomically (`GETDEL` in Redis), so each can be used once.
-- **Web face check (demo):** in a browser the Face ID window first turns on the webcam (`src/lib/biometric/webCamera.ts`). As soon as a live camera stream is granted, the request is signed, and the camera is switched off when signing ends or the window closes. It is a presence check only: no face recognition, and no frames are captured, stored or sent. A blocked or missing camera signs nothing. On a phone, the system Face ID / fingerprint prompt is used instead, and it fails closed.
+- **Web face check (demo):** in a browser the Face ID window first turns on the webcam (`src/lib/biometric/webCamera.ts`). Once a live camera stream is granted, it shows a 5-second "scanning" preview (`WEB_FACE_SCAN_MS`, for show only), then the request is signed and the camera is switched off when signing ends or the window closes. It is a presence check only: no face recognition, and no frames are captured, stored or sent. A blocked or missing camera signs nothing. On a phone, the system Face ID / fingerprint prompt is used instead, and it fails closed.
 - Signers implement `BiometricSigner` (`src/lib/biometric/signer.ts`): `keystore` (Android
   Keystore, **not implemented yet**), `mock` (WebCrypto software key, only accepted when
   the server sets `DEMO_MOCK_BIOMETRIC=true`), and `simulated` (tests only).
