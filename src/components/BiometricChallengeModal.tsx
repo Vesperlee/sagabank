@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useBiometric, type BiometricAuthResult } from '../context/BiometricContext';
 import type { GatewayDraft } from '../lib/biometric/protocol';
+import { startCamera, stopCamera, type CameraResult } from '../lib/biometric/webCamera';
 
 /**
  * Biometric challenge modal.
@@ -30,15 +31,18 @@ export type BiometricChallengeModalProps = {
   onClose: () => void;
 };
 
-// 'confirm' (web only): a browser has no Face ID hardware, so the user must tap to confirm.
-type Stage = 'confirm' | 'scanning' | 'success' | 'failed';
-const INITIAL_STAGE: Stage = Platform.OS === 'web' ? 'confirm' : 'scanning';
+// Web has no Face ID hardware: 'camera' turns on the webcam first (a demo face
+// check, no recognition), and the request is signed as soon as it is on.
+// 'cameraFailed' is shown when the camera is blocked or missing (fail closed).
+const IS_WEB = Platform.OS === 'web';
+type Stage = 'camera' | 'cameraFailed' | 'scanning' | 'success' | 'failed';
+const INITIAL_STAGE: Stage = IS_WEB ? 'camera' : 'scanning';
 
 type StatusStep = { label: string; done: boolean; active: boolean };
 
 const INITIAL_STEPS: StatusStep[] = [
   { label: 'Challenge issued for this transaction', done: false, active: false },
-  { label: 'Biometric verification', done: false, active: false },
+  { label: IS_WEB ? 'Face check: camera on' : 'Biometric verification', done: false, active: false },
   { label: 'Challenge signed on this device', done: false, active: false },
   { label: 'Signature verified by the bank', done: false, active: false },
   { label: 'Single-use receipt issued', done: false, active: false },
@@ -51,6 +55,15 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
   const [result, setResult] = useState<BiometricAuthResult | null>(null);
   const [statusSteps, setStatusSteps] = useState<StatusStep[]>(INITIAL_STEPS);
   const ranRef = useRef(false);
+  // Web camera: the live stream (ref for cleanup, state for the preview).
+  const streamRef = useRef<MediaStream | null>(null);
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState('');
+  const turnCameraOff = useCallback(() => {
+    stopCamera(streamRef.current);
+    streamRef.current = null;
+    setPreviewStream(null);
+  }, []);
 
   const runBiometricCycle = useCallback(async () => {
     // Animate the status steps for visual feedback of the crypto flow.
@@ -119,30 +132,54 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
     }, 1200);
   }, [authenticate, actionLabel, draft, onResult]);
 
-  // Native: run the cycle when the modal becomes visible (the system Face ID
-  // prompt is the gate).  Web: wait for the user's explicit confirmation.
-  useEffect(() => {
-    if (!visible || ranRef.current || INITIAL_STAGE !== 'scanning') return;
-    ranRef.current = true;
-    void runBiometricCycle();
-  }, [visible, runBiometricCycle]);
+  // Web: once the browser grants a live camera, sign at once; the camera goes
+  // off when signing ends.  A blocked or missing camera signs nothing.
+  const onCamera = useCallback((camera: CameraResult) => {
+    if (!camera.ok) {
+      ranRef.current = false;
+      setCameraError(camera.message);
+      setStage('cameraFailed');
+      return;
+    }
+    if (!ranRef.current) { stopCamera(camera.stream); return; } // closed while the browser was asking
+    streamRef.current = camera.stream;
+    setPreviewStream(camera.stream);
+    setStage('scanning');
+    void runBiometricCycle().finally(turnCameraOff);
+  }, [runBiometricCycle, turnCameraOff]);
 
-  const confirmOnWeb = () => {
+  // Native: run the cycle when the modal becomes visible (the system Face ID
+  // prompt is the gate).  Web: ask for the camera first.
+  useEffect(() => {
+    if (!visible || ranRef.current) return;
+    ranRef.current = true;
+    if (IS_WEB) void startCamera().then(onCamera);
+    else void Promise.resolve().then(runBiometricCycle);
+  }, [visible, runBiometricCycle, onCamera]);
+
+  const retryCamera = () => {
     if (ranRef.current) return;
     ranRef.current = true;
-    setStage('scanning');
-    void runBiometricCycle();
+    setStage('camera');
+    void startCamera().then(onCamera);
   };
+
+  // The camera never outlives the modal.
+  useEffect(() => () => { stopCamera(streamRef.current); streamRef.current = null; }, []);
 
   // Reset state when modal is hidden.
   useEffect(() => {
     if (!visible) {
       ranRef.current = false;
+      stopCamera(streamRef.current);
+      streamRef.current = null;
       // Defer state resets to avoid synchronous setState in effect body.
       requestAnimationFrame(() => {
         setStage(INITIAL_STAGE);
         setResult(null);
         setStatusSteps(INITIAL_STEPS);
+        setPreviewStream(null);
+        setCameraError('');
       });
     }
   }, [visible]);
@@ -194,20 +231,37 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
                   <Text style={styles.actionText}>{actionLabel}</Text>
                 </View>
 
-                {/* Web: explicit confirmation instead of a hardware prompt */}
-                {stage === 'confirm' && (
+                {/* Web: waiting for the browser's camera permission */}
+                {stage === 'camera' && (
                   <View style={styles.scanContainer}>
                     <View style={styles.scanHalo}>
                       <View style={styles.scanCircle}>
-                        <Ionicons name="scan" size={48} color="#e52032" />
+                        <Ionicons name="videocam-outline" size={46} color="#e52032" />
                       </View>
                     </View>
-                    <Text style={styles.scanTitle}>Confirm it&apos;s you</Text>
-                    <Text style={styles.scanSubtitle}>This browser has no Face ID, so confirm here to sign this exact request with the demo key.</Text>
-                    <Pressable onPress={confirmOnWeb} accessibilityRole="button" accessibilityLabel="Confirm and sign"
+                    <Text style={styles.scanTitle}>Turning on your camera…</Text>
+                    <Text style={styles.scanSubtitle}>Allow camera access when your browser asks, to verify your face for this request.</Text>
+                    <Text style={styles.demoCameraNote}>Demo face check: camera only, no face recognition. No images are saved or sent.</Text>
+                    <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Cancel verification" style={styles.cancelLink}>
+                      <Text style={styles.cancelText}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {/* Web: the camera could not be turned on (fail closed) */}
+                {stage === 'cameraFailed' && (
+                  <View style={styles.scanContainer}>
+                    <View style={styles.failHalo}>
+                      <View style={styles.failCircle}>
+                        <Ionicons name="videocam-off-outline" size={36} color="#ffffff" />
+                      </View>
+                    </View>
+                    <Text style={styles.failTitle}>Camera not available</Text>
+                    <Text style={styles.failSubtitle}>{cameraError}</Text>
+                    <Pressable onPress={retryCamera} accessibilityRole="button" accessibilityLabel="Try the camera again"
                       style={({ pressed }) => [styles.confirmButton, pressed && styles.confirmPressed]}>
-                      <Ionicons name="finger-print-outline" size={17} color="#ffffff" />
-                      <Text style={styles.confirmText}>Confirm & sign</Text>
+                      <Ionicons name="videocam-outline" size={17} color="#ffffff" />
+                      <Text style={styles.confirmText}>Try again</Text>
                     </Pressable>
                     <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Cancel verification" style={styles.cancelLink}>
                       <Text style={styles.cancelText}>Cancel</Text>
@@ -215,8 +269,24 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
                   </View>
                 )}
 
-                {/* Face ID animation */}
-                {stage === 'scanning' && (
+                {/* Web: live preview while the request is signed */}
+                {stage === 'scanning' && previewStream && (
+                  <View style={styles.scanContainer}>
+                    <View style={styles.previewFrame}>
+                      {React.createElement('video', {
+                        ref: (el: HTMLVideoElement | null) => { if (el && el.srcObject !== previewStream) el.srcObject = previewStream; },
+                        autoPlay: true, muted: true, playsInline: true,
+                        'aria-label': 'Your camera preview',
+                        style: { width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' },
+                      })}
+                    </View>
+                    <Text style={styles.scanTitle}>Camera on: verifying…</Text>
+                    <Text style={styles.demoCameraNote}>Demo face check: camera only, no face recognition. No images are saved or sent.</Text>
+                  </View>
+                )}
+
+                {/* Face ID animation (native: the system prompt is shown over it) */}
+                {stage === 'scanning' && !previewStream && (
                   <View style={styles.scanContainer}>
                     <View style={styles.scanHalo}>
                       <View style={styles.scanCircle}>
@@ -331,6 +401,8 @@ const styles = StyleSheet.create({
   confirmPressed: { opacity: 0.85 },
   confirmText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
   cancelLink: { paddingTop: 12, paddingHorizontal: 12 },
+  demoCameraNote: { fontSize: 10, color: '#8b9499', textAlign: 'center', lineHeight: 15, paddingHorizontal: 24, marginTop: 8 },
+  previewFrame: { width: 220, height: 165, borderRadius: 16, overflow: 'hidden', backgroundColor: '#1c2930', marginBottom: 16, borderWidth: 3, borderColor: '#e52032' },
   cancelText: { fontSize: 12, fontWeight: '600', color: '#727e87' },
   successHalo: { height: 120, width: 120, borderRadius: 60, backgroundColor: '#edf7f1', justifyContent: 'center', alignItems: 'center', marginBottom: 18 },
   successCircle: { height: 80, width: 80, borderRadius: 40, backgroundColor: '#28886a', justifyContent: 'center', alignItems: 'center' },

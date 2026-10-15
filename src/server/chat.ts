@@ -64,7 +64,8 @@ type HandlerOptions = {
 };
 
 const MAX_BODY_BYTES = 105_000;
-const MODEL = 'z-ai/glm-5.3:thinking';
+// Main chatbot (planner).  The draft reviewer keeps GLM 5.3 Thinking (validatorInterpret.ts).
+const MODEL = 'z-ai/glm-5.3-flash';
 
 // ── LEAST PRIVILEGE BOUNDARY ──
 // This module (the planner/chat handler) can ONLY return JSON drafts
@@ -913,7 +914,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         // Never return provider error bodies, which can include credential fragments.
         logSecurityEvent('fail_closed', `provider_http_${result.status}`, sanitizeResult.sanitized, sessionId);
         if (result.status === 401) return json({ error: 'NanoGPT rejected the API key. Update the server key and try again.' }, 503);
-        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to GLM 5.3 (Thinking). Check model access with your provider.' }, 503);
+        if (result.status === 403 || result.status === 404) return json({ error: 'This API project does not have access to GLM 5.3 Flash. Check model access with your provider.' }, 503);
         if (result.status === 429) return json({ error: 'NanoGPT usage or rate limit reached. Check API billing and quota, or try again shortly.' }, 429);
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }
