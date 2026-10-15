@@ -25,7 +25,7 @@
       [
         "expo-router",
         {
-          "origin": "https://sagabank-vesperlee-luna.expo.app"
+          "origin": "https://saga-bank.expo.app"
         }
       ],
       "expo-font",

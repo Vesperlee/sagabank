@@ -2,7 +2,7 @@
 
 A minimal, functional React Native banking demo inspired by the supplied Saga Bank reference. One TypeScript codebase runs on web, Android, and iOS using Expo SDK 57.
 
-The hosted demo is at [sagabank-vesperlee-luna.expo.app](https://sagabank-vesperlee-luna.expo.app). Pushes to `main` automatically build and deploy the web app and API routes to production through `.github/workflows/deploy.yml`. Open **Ask Saga** to chat; the deployed server needs the NanoGPT configuration described below.
+The hosted demo is at [saga-bank.expo.app](https://saga-bank.expo.app). Pushes to `main` automatically build and deploy the web app and API routes to production through `.github/workflows/deploy.yml`. Open **Ask Saga** to chat; the deployed server needs the NanoGPT configuration described below.
 
 ## Run the demo
 
@@ -162,7 +162,7 @@ References: [TRTC transcription](https://trtc.io/document/64967?lang=en), [capti
 
 Web output contains both `dist/client` and `dist/server`. To preview an exported build locally, run `npm run build:web`, then `npx expo serve`. A static file host alone cannot run the AI endpoint.
 
-The app is linked to [`@vesperlee/sagabank-demo`](https://expo.dev/accounts/vesperlee/projects/sagabank-demo) on Expo. In that project's environment variables, set `NANOGPT_API_KEY` in the **production** environment with **Sensitive** visibility. EAS Hosting does not support **Secret** visibility. Set `APP_ORIGIN` to `https://sagabank-vesperlee-luna.expo.app` for the public browser address. Keep both variables server-side, without an `EXPO_PUBLIC_` prefix. The current chat and transcription routes do not require a demo access code.
+The app is linked to [`@vesperlee/saga-bank`](https://expo.dev/accounts/vesperlee/projects/saga-bank) on Expo. In that project's environment variables, set `NANOGPT_API_KEY` in the **production** environment with **Sensitive** visibility. EAS Hosting does not support **Secret** visibility. Set `APP_ORIGIN` to `https://saga-bank.expo.app` for the public browser address. Keep both variables server-side, without an `EXPO_PUBLIC_` prefix. The current chat and transcription routes do not require a demo access code.
 
 The GitHub workflow uses the repository's `EXPO_TOKEN` secret to authenticate with Expo, builds the web export, then runs `npm run deploy:web -- --prod`. The `deploy:web` script supplies `--environment production` to load that Expo environment's server variables; `--prod` assigns the deployment to the production site alias. The production alias alone does not select the environment variables. After changing a server variable, rerun the workflow (or push to `main`) to build and deploy again. Existing deployments keep their previous values. See [EAS Hosting setup](https://docs.expo.dev/eas/hosting/get-started/) and [server environment variables](https://docs.expo.dev/eas/environment-variables/usage/).
 

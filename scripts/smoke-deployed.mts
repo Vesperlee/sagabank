@@ -5,7 +5,7 @@
  *   SMOKE_PASSWORD=... npx.cmd tsx scripts/smoke-deployed.mts
  *
  * Environment:
- *   SMOKE_BASE_URL  server to test (default https://digibank-vesperlee-luna.expo.app)
+ *   SMOKE_BASE_URL  server to test (default https://saga-bank.expo.app)
  *   SMOKE_USER_ID   user to log in as (default demo-user)
  *   SMOKE_PASSWORD  that user's password (required; never printed)
  *
@@ -21,7 +21,7 @@
  */
 import { webcrypto } from 'node:crypto';
 
-const base = (process.env.SMOKE_BASE_URL ?? 'https://digibank-vesperlee-luna.expo.app').replace(/\/+$/, '');
+const base = (process.env.SMOKE_BASE_URL ?? 'https://saga-bank.expo.app').replace(/\/+$/, '');
 const userId = process.env.SMOKE_USER_ID ?? 'demo-user';
 const password = process.env.SMOKE_PASSWORD;
 if (!password) {

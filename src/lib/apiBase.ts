@@ -1,7 +1,7 @@
 /**
  * Backend base URL for every app → server call.
  *
- * EXPO_PUBLIC_API_BASE_URL (e.g. https://sagabank-vesperlee-luna.expo.app or
+ * EXPO_PUBLIC_API_BASE_URL (e.g. https://saga-bank.expo.app or
  * http://192.168.1.20:8081, no trailing slash).  Empty = same origin, which
  * works in the browser.  The Android app has no "same origin", so the APK
  * build must set it.  EXPO_PUBLIC_ values are inlined at build time and are
