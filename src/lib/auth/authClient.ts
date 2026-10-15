@@ -4,6 +4,7 @@
  * success it did not receive from the server.
  */
 import { apiUrl } from '../apiBase';
+import { sessionHeaders } from './sessionToken';
 
 type Fail = { ok: false; reason: string; retryAfterMs?: number };
 
@@ -18,7 +19,7 @@ async function post<T extends { ok: boolean }>(path: string, body: unknown): Pro
   try {
     const res = await fetch(apiUrl(path), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...sessionHeaders() },
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => null) as (T | Fail | null);
@@ -67,7 +68,8 @@ export const getBiometricChallenge = () =>
 export const loginWithBiometric = (req: { userId: string; challenge: string; signature: string; algorithm: string }) =>
   post<Extract<LoginResult, { ok: true }>>('/api/auth/biometric-login', req);
 
-export const enrollBiometricLogin = (req: { userId: string; publicKey: string; algorithm: string }) =>
+/** Enrolls for the signed-in user (the server takes the user from the session token). */
+export const enrollBiometricLogin = (req: { publicKey: string; algorithm: string }) =>
   post<Extract<EnrollResult, { ok: true }>>('/api/auth/enroll-biometric', req);
 
 export const verifySession = (token: string) =>
@@ -97,6 +99,9 @@ export function describeAuthFailure(reason: string): string {
     verification_code_expired: 'Your verification code has expired. Please request a new one.',
     verification_attempts_exhausted: 'Too many incorrect verification attempts. Please request a new code.',
     network_error: 'The server could not be reached. Please check your connection.',
+    unauthenticated: 'Your session has ended. Please log in again.',
+    invalid_public_key: 'This device produced an invalid fingerprint key. Please try again.',
+    store_unavailable: 'The sign-in service is temporarily unavailable. Please try again shortly.',
   };
   return map[reason] ?? 'Authentication failed. Please try again.';
 }

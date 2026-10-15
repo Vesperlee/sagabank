@@ -1,4 +1,5 @@
 import { allowedVoiceOrigin, voiceBody, voiceJson } from './tencentApi';
+import { authenticateRequest, sessionCheckUnavailable, unauthenticated, type Authenticated } from './auth/http';
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 
@@ -28,7 +29,11 @@ function providerError(status: number): Response {
       ? 'Deepgram speech access was refused. Check the server API key and account allowance. Your reply is available in chat.'
       : 'Deepgram could not generate speech. Your reply is available in chat.' }, status === 429 ? 429 : 502);
 }
-type Options = { apiKey?: () => string | undefined; fetch?: typeof fetch; now?: () => number; timeoutMs?: number };
+type Options = {
+  apiKey?: () => string | undefined; fetch?: typeof fetch; now?: () => number; timeoutMs?: number;
+  /** Resolves the signed-in user; defaults to the X-Session-Token check. */
+  authenticate?: (request: Request) => Promise<Authenticated | null>;
+};
 
 /** A read-aloud service only: no banking tools, conversation history, or execution. */
 export function createDeepgramTtsHandler(options: Options = {}) {
@@ -39,6 +44,12 @@ export function createDeepgramTtsHandler(options: Options = {}) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== 'POST') return voiceJson({ error: 'Use POST.' }, 405);
     if (!allowedVoiceOrigin(request)) return voiceJson({ error: 'Open voice from the banking app.' }, 403);
+    // Paid provider calls are for signed-in users only.
+    try {
+      if (!(await (options.authenticate ?? authenticateRequest)(request))) return unauthenticated();
+    } catch {
+      return sessionCheckUnavailable();
+    }
     let body: Record<string, unknown>;
     try { body = await voiceBody(request); } catch { return voiceJson({ error: 'Invalid speech request.' }, 400); }
     if (Object.keys(body).length !== 1 || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 1000) {

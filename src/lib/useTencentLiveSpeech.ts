@@ -4,6 +4,7 @@ import { createTransport } from './trtcTransport';
 import { createTrtcVoiceSession } from './trtcVoiceSession';
 import { createSpeechPlayer } from './voicePlayback';
 import { apiUrl } from './apiBase';
+import { reportUnauthorized, sessionHeaders } from './auth/sessionToken';
 import type { VoiceMode, VoiceState } from './trtcTypes';
 
 const initial: VoiceState = { phase: 'idle', mode: null, transcript: '', error: '' };
@@ -20,8 +21,9 @@ async function request(path: string, body: object, signal?: AbortSignal): Promis
   if (signal?.aborted) abort();
   try {
     const response = await fetch(apiUrl(path), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...sessionHeaders() }, body: JSON.stringify(body), signal: controller.signal,
     });
+    reportUnauthorized(response);
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'Voice service is unavailable.');
     return data;

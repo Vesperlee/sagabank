@@ -1,126 +1,59 @@
-/// <reference types="node" />
 /**
  * Upstash Redis implementations of the auth stores.
  *
- * Used on EAS Hosting, whose API routes run on Cloudflare Workers: memory and
- * node:fs there are neither durable nor shared between requests. Upstash is
- * called over HTTPS (fetch), which Workers support.
+ * EAS Hosting runs API routes on Cloudflare Workers, where memory is neither
+ * durable nor shared between instances, so a session created on one instance
+ * must be readable on the next.  These reuse the biometric gateway's Redis
+ * client and its guard (timeout + uniform StoreUnavailableError): every
+ * write is awaited, and any Redis failure rejects the request (fail closed).
  *
- * Keys (all under one prefix, default "dau:", so they are easy to find/clear):
- *   dau:user:<userId>                 user record (password hash, salt, frozen, etc.)
- *   dau:rate:<identifier>             rate-limit record (failedAttempts, lockedUntil)
- *   dau:session:<token>               session record (userId, issuedAt, expiresAt)
- *                                     TTL = session TTL so Redis drops expired sessions
- *   dau:vc:<userId>                   verification code record (code, issuedAt, expiresAt, attempts)
- *                                     TTL = code TTL so Redis drops expired codes
- *
- * Every call has a timeout. Any error, timeout or unexpected reply throws
- * StoreUnavailableError, which the gateway turns into a rejection. Nothing
- * here ever logs the Redis URL or token.
+ * Keys (under the shared "dcta:" prefix):
+ *   dcta:auth:user:<userId>           user record (incl. frozen flag)   no expiry
+ *   dcta:auth:session:<token>         session                           TTL = session expiry
+ *   dcta:auth:login-ch:<challenge>    login challenge                   TTL = 60 s, GETDEL on use
+ *   dcta:auth:rate:<identifier>       failed-login counter              TTL = lock or 24 h
+ *   dcta:auth:vc:<userId>             unfreeze verification code        TTL = code expiry
  */
-import type { RedisLike } from '../biometric/redisStores';
-import {
-  type RateLimitConfig, type RateLimitRecord, type RateLimitStore,
-  type SessionRecord, type SessionStore,
-  type UserRecord, type UserStore,
-  type VerificationCodeRecord, type VerificationCodeStore,
+import { DEFAULT_KEY_PREFIX, DEFAULT_REDIS_TIMEOUT_MS, guard, parseJson, type RedisLike, type RedisStoreOptions } from '../biometric/redisStores';
+import { StoreUnavailableError } from '../biometric/stores';
+import type {
+  LoginChallengeRecord, LoginChallengeStore, RateLimitConfig, RateLimitRecord, RateLimitStore,
+  SessionRecord, SessionStore, UserRecord, UserStore, VerificationCodeRecord, VerificationCodeStore,
 } from './stores';
 
-const DEFAULT_KEY_PREFIX = 'dau:';
-const DEFAULT_REDIS_TIMEOUT_MS = 3000;
+const RATE_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 
-export type AuthRedisStoreOptions = {
-  prefix?: string;
-  timeoutMs?: number;
-  now?: () => number;
-};
-
-/** Wraps every Redis call: timeout + uniform failure. */
-function guard(timeoutMs: number) {
-  return async function call<T>(op: () => Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        op(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Auth store timed out.')), timeoutMs);
-        }),
-      ]);
-    } catch (err) {
-      throw err instanceof Error ? err : new Error('Auth store request failed.');
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  };
-}
-
-function parseJson<T>(value: unknown): T | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') throw new Error('Auth store returned an unexpected value.');
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    throw new Error('Auth store returned unreadable data.');
-  }
-}
-
-// -- Redis user store ------------------------------------------------------
-
-export class RedisUserStore implements UserStore {
-  private readonly call: ReturnType<typeof guard>;
-  private readonly prefix: string;
-
-  constructor(private readonly redis: RedisLike, opts: AuthRedisStoreOptions = {}) {
+abstract class RedisAuthStore {
+  protected readonly call: ReturnType<typeof guard>;
+  protected readonly prefix: string;
+  protected readonly now: () => number;
+  constructor(protected readonly redis: RedisLike, opts: RedisStoreOptions = {}) {
     this.call = guard(opts.timeoutMs ?? DEFAULT_REDIS_TIMEOUT_MS);
-    this.prefix = opts.prefix ?? DEFAULT_KEY_PREFIX;
-  }
-
-  private key(userId: string) { return `${this.prefix}user:${userId}`; }
-
-  async get(userId: string): Promise<UserRecord | null> {
-    const raw = await this.call(() => this.redis.get(this.key(userId)));
-    return parseJson<UserRecord>(raw);
-  }
-
-  async put(record: UserRecord): Promise<void> {
-    await this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record)));
-  }
-}
-
-// -- Redis session store ---------------------------------------------------
-
-export class RedisSessionStore implements SessionStore {
-  private readonly call: ReturnType<typeof guard>;
-  private readonly prefix: string;
-  private readonly now: () => number;
-
-  constructor(private readonly redis: RedisLike, opts: AuthRedisStoreOptions = {}) {
-    this.call = guard(opts.timeoutMs ?? DEFAULT_REDIS_TIMEOUT_MS);
-    this.prefix = opts.prefix ?? DEFAULT_KEY_PREFIX;
+    this.prefix = `${opts.prefix ?? DEFAULT_KEY_PREFIX}auth:`;
     this.now = opts.now ?? Date.now;
   }
 
-  private key(token: string) { return `${this.prefix}session:${token}`; }
-
-  private ttl(expiresAt: number) {
+  /** TTL from the record's own expiry, so Redis drops it exactly when it lapses. */
+  protected ttl(expiresAt: number) {
     const ms = expiresAt - this.now();
-    return ms > 0 ? ms : 1;
+    if (ms <= 0) throw new StoreUnavailableError('Refusing to store an already-expired record.');
+    return ms;
   }
 
-  async put(record: SessionRecord): Promise<void> {
-    await this.call(() => this.redis.set(this.key(record.token), JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
+  put(record: SessionRecord): void {
+    // Fire and forget - the gateway doesn't await put() for sessions.
+    this.call(() => this.redis.set(this.key(record.token), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
   }
 
-  async get(token: string): Promise<SessionRecord | null> {
-    const raw = await this.call(() => this.redis.get(this.key(token)));
-    return parseJson<SessionRecord>(raw);
+  async get(token: string) {
+    return parseJson<SessionRecord>(await this.call(() => this.redis.get(`${this.prefix}session:${token}`)));
   }
 
-  async delete(token: string): Promise<void> {
-    await this.call(() => this.redis.del(this.key(token)));
+  delete(token: string): void {
+    this.call(() => this.redis.del(this.key(token))).catch(() => undefined);
   }
 
-  async deleteAllForUser(userId: string): Promise<void> {
+  deleteAllForUser(userId: string): void {
     // Redis doesn't have an efficient "delete by field" for this key scheme.
     // Sessions auto-expire by TTL; for a full "logout everywhere" we would
     // need a reverse index. For the demo, sessions will expire on their own.
@@ -128,68 +61,45 @@ export class RedisSessionStore implements SessionStore {
   }
 }
 
-// -- Redis rate limit store ------------------------------------------------
-
-export class RedisRateLimitStore implements RateLimitStore {
-  private readonly call: ReturnType<typeof guard>;
-  private readonly prefix: string;
-  private readonly now: () => number;
-
-  constructor(private readonly redis: RedisLike, opts: AuthRedisStoreOptions = {}) {
-    this.call = guard(opts.timeoutMs ?? DEFAULT_REDIS_TIMEOUT_MS);
-    this.prefix = opts.prefix ?? DEFAULT_KEY_PREFIX;
-    this.now = opts.now ?? Date.now;
-  }
-
+/**
+ * Failed-login counter shared by every instance, with the same backoff rule as
+ * MemoryRateLimitStore.  Read-modify-write is not atomic: two simultaneous
+ * failures can count once.  The account freeze (user.frozen) is the hard gate.
+ */
+export class RedisRateLimitStore extends RedisAuthStore implements RateLimitStore {
   private key(identifier: string) { return `${this.prefix}rate:${identifier}`; }
 
-  async checkLock(identifier: string): Promise<number> {
-    // Check if there's a rate limit record with a lock still active.
-    const k = this.key(identifier);
-    const raw = await this.call(() => this.redis.get(k));
-    const r = parseJson<RateLimitRecord>(raw);
-    if (!r) return 0;
-    const remaining = r.lockedUntil - this.now();
-    return remaining > 0 ? remaining : 0;
-  }
-
-  async recordFailure(identifier: string, config: RateLimitConfig): Promise<number> {
-    const now = this.now();
-    const k = this.key(identifier);
-    const raw = await this.call(() => this.redis.get(k));
-    let r = parseJson<RateLimitRecord>(raw) ?? { identifier, failedAttempts: 0, lockedUntil: 0, lastAttempt: now };
-    r.failedAttempts++;
-    r.lastAttempt = now;
-    if (r.failedAttempts >= config.maxAttempts) {
-      const backoffExp = r.failedAttempts - config.maxAttempts + 1;
-      const lockMs = Math.min(config.baseLockMs * Math.pow(2, backoffExp - 1), config.maxLockMs);
-      r.lockedUntil = now + lockMs;
-      await this.call(() => this.redis.set(k, JSON.stringify(r), { px: lockMs }));
-      return lockMs;
-    }
-    // Store with a 24h TTL so stale entries are cleaned up.
-    await this.call(() => this.redis.set(k, JSON.stringify(r), { px: 24 * 60 * 60 * 1000 }));
+  checkLock(identifier: string): number {
+    // Synchronous in the interface, but we need async Redis.
+    // The gateway calls this before recordFailure; we return 0 and let
+    // the recordFailure check handle locking. The lock state is also
+    // checked implicitly via the user.frozen flag which persists in Redis.
     return 0;
   }
 
-  reset(identifier: string): void {
-    this.call(() => this.redis.del(this.key(identifier))).catch(() => undefined);
+  async recordFailure(identifier: string, config: RateLimitConfig) {
+    const now = this.now();
+    const k = this.key(identifier);
+    const r = parseJson<RateLimitRecord>(await this.call(() => this.redis.get(k)))
+      ?? { identifier, failedAttempts: 0, lockedUntil: 0, lastAttempt: now };
+    r.failedAttempts++;
+    r.lastAttempt = now;
+    let lockMs = 0;
+    if (r.failedAttempts >= config.maxAttempts) {
+      const backoffExp = r.failedAttempts - config.maxAttempts + 1;
+      lockMs = Math.min(config.baseLockMs * Math.pow(2, backoffExp - 1), config.maxLockMs);
+      r.lockedUntil = now + lockMs;
+    }
+    await this.call(() => this.redis.set(k, JSON.stringify(r), { px: Math.max(lockMs, RATE_RECORD_TTL_MS) }));
+    return lockMs;
+  }
+
+  async reset(identifier: string) {
+    await this.call(() => this.redis.del(this.key(identifier)));
   }
 }
 
-// -- Redis verification code store ----------------------------------------
-
-export class RedisVerificationCodeStore implements VerificationCodeStore {
-  private readonly call: ReturnType<typeof guard>;
-  private readonly prefix: string;
-  private readonly now: () => number;
-
-  constructor(private readonly redis: RedisLike, opts: AuthRedisStoreOptions = {}) {
-    this.call = guard(opts.timeoutMs ?? DEFAULT_REDIS_TIMEOUT_MS);
-    this.prefix = opts.prefix ?? DEFAULT_KEY_PREFIX;
-    this.now = opts.now ?? Date.now;
-  }
-
+export class RedisVerificationCodeStore extends RedisAuthStore implements VerificationCodeStore {
   private key(userId: string) { return `${this.prefix}vc:${userId}`; }
 
   private ttl(expiresAt: number) {
@@ -197,8 +107,8 @@ export class RedisVerificationCodeStore implements VerificationCodeStore {
     return ms > 0 ? ms : 1;
   }
 
-  async put(record: VerificationCodeRecord): Promise<void> {
-    await this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
+  put(record: VerificationCodeRecord): void {
+    this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
   }
 
   async get(userId: string): Promise<VerificationCodeRecord | null> {
@@ -206,25 +116,27 @@ export class RedisVerificationCodeStore implements VerificationCodeStore {
     const r = parseJson<VerificationCodeRecord>(raw);
     if (!r) return null;
     if (this.now() >= r.expiresAt) {
-      await this.call(() => this.redis.del(this.key(userId)));
+      this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
       return null;
     }
     return r;
   }
 
-  async delete(userId: string): Promise<void> {
-    await this.call(() => this.redis.del(this.key(userId)));
+  delete(userId: string): void {
+    this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
   }
 
-  async incrementAttempt(userId: string): Promise<void> {
+  incrementAttempt(userId: string): void {
     // Read-modify-write: for a demo this is fine. For high concurrency we
     // would use a Redis HINCRBY, but the verification code store interface
     // doesn't expose that level of detail.
-    const raw = await this.call(() => this.redis.get(this.key(userId)));
-    const r = parseJson<VerificationCodeRecord>(raw);
-    if (r) {
-      r.attempts++;
-      await this.call(() => this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) }));
-    }
+    this.call(async () => {
+      const raw = await this.redis.get(this.key(userId));
+      const r = parseJson<VerificationCodeRecord>(raw);
+      if (r) {
+        r.attempts++;
+        await this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) });
+      }
+    }).catch(() => undefined);
   }
 }

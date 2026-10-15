@@ -2,6 +2,9 @@
 /**
  * HTTP handlers for the biometric gateway (Expo Router API routes).
  *
+ * All POST routes need X-Session-Token, and the body's userId must be the
+ * session's user (401 unauthenticated / 403 session_user_mismatch).
+ *
  *   GET  /api/biometric/config   -> { mockBiometric }
  *   POST /api/biometric/enroll   EnrollRequest       -> { ok, keyVersion } | { ok:false, reason }
  *   POST /api/biometric/revoke   { userId, deviceId } -> { ok } | { ok:false, reason }
@@ -18,6 +21,7 @@
  *   BIOMETRIC_KEYSTORE_PATH    local only: JSON file for public keys (default .data/biometric-device-keys.json)
  *   BIOMETRIC_AUDIT_PATH       local only: JSONL audit file (default .data/biometric-audit.jsonl)
  */
+import { authenticateRequest, unauthenticated, type Authenticated } from '../auth/http';
 import { ConsoleFileAuditLog, type AuditLog } from './audit';
 import { createBiometricGateway, type BiometricGateway, type GatewayFailure } from './gateway';
 import { RedisAuditLog, RedisDeviceKeyStore, RedisEphemeralStore, type RedisLike } from './redisStores';
@@ -106,7 +110,15 @@ async function readBody(request: Request): Promise<unknown> {
 
 type Action = 'enroll' | 'revoke' | 'challenge' | 'execute' | 'redeem';
 
-export function createBiometricHandler(action: Action, getGateway: () => BiometricGateway = defaultGateway) {
+/**
+ * Every action needs a signed-in user (X-Session-Token), and the request's
+ * userId must be that user: nobody can enroll, revoke or sign for someone else.
+ */
+export function createBiometricHandler(
+  action: Action,
+  getGateway: () => BiometricGateway = defaultGateway,
+  authenticate: (request: Request) => Promise<Authenticated | null> = authenticateRequest,
+) {
   return async function POST(request: Request): Promise<Response> {
     let body: unknown;
     try {
@@ -115,6 +127,9 @@ export function createBiometricHandler(action: Action, getGateway: () => Biometr
       return json({ ok: false, reason: 'invalid_request' }, 400);
     }
     try {
+      const auth = await authenticate(request);
+      if (!auth) return unauthenticated();
+      if ((body as { userId?: unknown } | null)?.userId !== auth.userId) return json({ ok: false, reason: 'session_user_mismatch' }, 403);
       const gateway = getGateway();
       const b = body as never;
       const result = action === 'enroll' ? await gateway.enroll(b)
@@ -123,9 +138,11 @@ export function createBiometricHandler(action: Action, getGateway: () => Biometr
             : action === 'execute' ? await gateway.execute(b)
               : await gateway.redeem(b);
       return result.ok ? json(result) : json(result, statusFor(result.reason as GatewayFailure));
-    } catch {
+    } catch (err) {
       // Fail closed: an unexpected error is a rejection, never a pass.
-      return json({ ok: false, reason: 'internal_error' }, 500);
+      return err instanceof StoreUnavailableError
+        ? json({ ok: false, reason: 'store_unavailable' }, 503)
+        : json({ ok: false, reason: 'internal_error' }, 500);
     }
   };
 }

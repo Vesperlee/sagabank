@@ -6,10 +6,13 @@
  *  UserStore      registered users (userId, passwordHash, displayName,
  *                 biometricPublicKey if enrolled for fingerprint login).
  *  SessionStore   short-lived session tokens with expiry, bound to userId.
+ *  LoginChallengeStore  single-use fingerprint-login challenges.
  *  RateLimitStore per-identifier attempt tracking with exponential backoff.
+ *  VerificationCodeStore  codes that unfreeze an account frozen after failed logins.
  *
- * All stores default to in-memory implementations (suitable for a single
- * server process).  A production deployment would swap these for a database.
+ * Every store is async.  The in-memory implementations here suit a single
+ * server process.  With Upstash configured, all of them use Redis instead
+ * (./redisStores.ts), so they are shared by every EAS Hosting instance.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -100,11 +103,11 @@ export class MemoryUserStore implements UserStore {
 // -- Session store ---------------------------------------------------------
 
 export interface SessionStore {
-  put(record: SessionRecord): Promise<void>;
-  get(token: string): Promise<SessionRecord | null>;
-  delete(token: string): Promise<void>;
+  put(record: SessionRecord): void;
+  get(token: string): SessionRecord | null;
+  delete(token: string): void;
   /** Delete all sessions for a user (logout everywhere). */
-  deleteAllForUser(userId: string): Promise<void>;
+  deleteAllForUser(userId: string): void;
 }
 
 export class MemorySessionStore implements SessionStore {
@@ -133,7 +136,7 @@ export class MemorySessionStore implements SessionStore {
     this.sessions.delete(token);
   }
 
-  async deleteAllForUser(userId: string) {
+  deleteAllForUser(userId: string) {
     for (const [token, s] of this.sessions) {
       if (s.userId === userId) this.sessions.delete(token);
     }
@@ -217,10 +220,10 @@ export const VERIFICATION_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const MAX_VERIFICATION_ATTEMPTS = 3;
 
 export interface VerificationCodeStore {
-  put(record: VerificationCodeRecord): Promise<void>;
-  get(userId: string): Promise<VerificationCodeRecord | null>;
-  delete(userId: string): Promise<void>;
-  incrementAttempt(userId: string): Promise<void>;
+  put(record: VerificationCodeRecord): void;
+  get(userId: string): VerificationCodeRecord | null;
+  delete(userId: string): void;
+  incrementAttempt(userId: string): void;
 }
 
 export class MemoryVerificationCodeStore implements VerificationCodeStore {

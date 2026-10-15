@@ -15,7 +15,7 @@ const notifications = [
 
 // Keep offline tests independent of server secrets and NODE_ENV in the invoking shell.
 function createChatHandler(options: Parameters<typeof configureChatHandler>[0]) {
-  return configureChatHandler({ appOrigin: () => undefined, ...options });
+  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), ...options });
 }
 
 function request(input: unknown = validInput, init: RequestInit = {}) {

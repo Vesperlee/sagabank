@@ -17,6 +17,8 @@ import { createWebCryptoMockSigner } from '../src/lib/biometric/webCryptoMockSig
 import type { BiometricSigner } from '../src/lib/biometric/signer';
 
 const USER = 'demo-user';
+// HTTP handlers need a signed-in user; tests stand in for the session check.
+const signedIn = async () => ({ userId: USER });
 const DEVICE = 'device-a';
 const transfer = (amountCents = 1000): GatewayDraft => ({
   type: 'prepare_transfer',
@@ -296,16 +298,16 @@ test('HTTP routes never accept simulated keys and fail closed on bad input', asy
   const dir = mkdtempSync(path.join(tmpdir(), 'bio-http-'));
   process.env.BIOMETRIC_KEYSTORE_PATH = path.join(dir, 'keys.json');
   process.env.BIOMETRIC_AUDIT_PATH = path.join(dir, 'audit.jsonl');
-  const enroll = createBiometricHandler('enroll');
+  const enroll = createBiometricHandler('enroll', undefined, signedIn);
   const s = new SimulatedSigner();
   const key = await s.enroll();
   const post = (h: typeof enroll, body: string) => h(new Request('http://localhost/api/x', { method: 'POST', body }));
   let res = await post(enroll, JSON.stringify({ userId: USER, deviceId: DEVICE, ...key, signerKind: 'simulated' }));
   assert.equal(res.status, 403);
   assert.deepEqual(await res.json(), { ok: false, reason: 'signer_kind_not_allowed' });
-  res = await post(createBiometricHandler('execute'), '{not json');
+  res = await post(createBiometricHandler('execute', undefined, signedIn), '{not json');
   assert.equal(res.status, 400);
-  res = await post(createBiometricHandler('execute'), JSON.stringify({ challengeId: 'nope', userId: USER, deviceId: DEVICE, draft: transfer(), signature: 'AA' }));
+  res = await post(createBiometricHandler('execute', undefined, signedIn), JSON.stringify({ challengeId: 'nope', userId: USER, deviceId: DEVICE, draft: transfer(), signature: 'AA' }));
   assert.equal(res.status, 403);
   assert.deepEqual(await res.json(), { ok: false, reason: 'unknown_challenge' });
   rmSync(dir, { recursive: true, force: true });
@@ -370,7 +372,7 @@ test('e2e: app gateway client + WebCrypto mock signer + HTTP routes, then single
   const routes: Record<string, (r: Request) => Promise<Response>> = {};
   for (const [route, action] of [
     ['/api/biometric/enroll', 'enroll'], ['/api/gateway/challenge', 'challenge'], ['/api/gateway/execute', 'execute'], ['/api/gateway/redeem', 'redeem'],
-  ] as const) routes[route] = createBiometricHandler(action, () => t.gateway);
+  ] as const) routes[route] = createBiometricHandler(action, () => t.gateway, signedIn);
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');

@@ -200,8 +200,9 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * Ledger access.  Only for the approval screen, the Transfer screen and the
- * reset action.  Never use from chat, planner or validator code.
+ * Ledger access.  Only for the approval screen, the Transfer and Recurring
+ * transfer screens and the reset action.  Never use from chat, planner or
+ * validator code.
  */
 export function useLedger() {
   const value = useContext(LedgerContext);

@@ -3,6 +3,9 @@ import test from 'node:test';
 import { createDeepgramTtsHandler } from '../src/server/deepgramTts';
 import { speechChunks } from '../src/lib/speechChunks';
 
+// Handlers need a signed-in user; tests stand in for the session check.
+const signedIn = async () => ({ userId: 'demo-user' });
+
 // Header fixture; actual audio decoding is covered by the provider smoke check.
 const mp3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(64)]);
 const good = () => new Response(mp3, { headers: { 'Content-Type': 'audio/mpeg' } });
@@ -11,7 +14,7 @@ const request = (body: unknown = { text: 'Please review SGD 10.00. No money has 
 });
 
 test('Deepgram receives verbatim final text and a server-only key header', async () => {
-  const handler = createDeepgramTtsHandler({ apiKey: () => 'private-key', fetch: async (url, init) => {
+  const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => 'private-key', fetch: async (url, init) => {
     assert.equal(url, 'https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Token private-key');
     assert.equal(init?.redirect, 'manual');
@@ -29,7 +32,7 @@ test('Deepgram receives verbatim final text and a server-only key header', async
 });
 
 test('rejects invalid input and missing configuration without a provider call', async () => {
-  const handler = createDeepgramTtsHandler({ apiKey: () => '', fetch: async () => { throw new Error('Must not call'); } });
+  const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => '', fetch: async () => { throw new Error('Must not call'); } });
   for (const body of [{}, { text: '' }, { text: 'x'.repeat(1001) }, { text: 'hi', apiKey: 'client-key' }, { text: 1 }]) {
     assert.equal((await handler(request(body))).status, 400);
   }
@@ -41,7 +44,7 @@ test('rejects invalid input and missing configuration without a provider call', 
 
 for (const status of [301, 302, 307, 308, 400, 401, 402, 403, 404, 429, 500]) {
   test(`provider HTTP ${status} never leaks its body`, async () => {
-    const handler = createDeepgramTtsHandler({ apiKey: () => 'private-key', fetch: async () => new Response('private-key private transcript', { status }) });
+    const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => 'private-key', fetch: async () => new Response('private-key private transcript', { status }) });
     const response = await handler(request());
     assert.equal(response.status, status === 429 ? 429 : 502);
     assert.doesNotMatch(await response.text(), /private-key|private transcript/);
@@ -56,7 +59,7 @@ for (const [name, body, mime] of [
   ['oversized audio', Buffer.alloc(8 * 1024 * 1024 + 1), 'audio/mpeg'],
 ] as const) {
   test(`rejects ${name}`, async () => {
-    const handler = createDeepgramTtsHandler({ apiKey: () => 'key', fetch: async () => new Response(body, { headers: { 'Content-Type': mime } }) });
+    const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => 'key', fetch: async () => new Response(body, { headers: { 'Content-Type': mime } }) });
     assert.equal((await handler(request())).status, 502);
   });
 }
@@ -64,14 +67,14 @@ for (const [name, body, mime] of [
 test('request cancellation aborts provider and discards late audio', async () => {
   const abort = new AbortController();
   let seen: AbortSignal | null | undefined;
-  const handler = createDeepgramTtsHandler({ apiKey: () => 'key', fetch: async (_url, init) => { seen = init?.signal; abort.abort(); return good(); } });
+  const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => 'key', fetch: async (_url, init) => { seen = init?.signal; abort.abort(); return good(); } });
   assert.equal((await handler(request(undefined, { signal: abort.signal }))).status, 504);
   assert.equal(seen?.aborted, true);
 });
 
 test('rate budget blocks excess speech requests and resets after a minute', async () => {
   let time = 0;
-  const handler = createDeepgramTtsHandler({ apiKey: () => 'key', fetch: async () => good(), now: () => time });
+  const handler = createDeepgramTtsHandler({ authenticate: signedIn, apiKey: () => 'key', fetch: async () => good(), now: () => time });
   for (let i = 0; i < 60; i++) assert.equal((await handler(request())).status, 200);
   assert.equal((await handler(request())).status, 429);
   time = 60000;

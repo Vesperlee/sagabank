@@ -1,30 +1,37 @@
 /// <reference types="node" />
 /**
  * Authentication gateway: server-side identity verification, passkey checks,
- * and rate limiting.
+ * rate limiting and account freezing.
  *
- *   loginPassword   verify userId + password, rate-limit, issue session
- *   loginBiometric  verify enrolled biometric public key signature, issue session
- *   verifySession   check a session token is valid and not expired
- *   logout          invalidate a session
- *   enrollBiometric store a public key for fingerprint login
+ *   loginPassword            verify userId + password, rate-limit, issue session
+ *   loginBiometric           verify enrolled biometric public key signature, issue session
+ *   verifySession            check a session token is valid, unexpired and its account not frozen
+ *   logout                   invalidate a session
+ *   enrollBiometric          store a public key for fingerprint login
+ *   requestVerificationCode  issue a code that unfreezes a frozen account
+ *   verifyCodeAndLogin       check that code, unfreeze, issue session
+ *
+ * After DEFAULT_RATE_LIMIT.maxAttempts failed logins the account is frozen:
+ * every login is refused, and existing sessions stop working, until the
+ * verification code is entered.
  *
  * The session userId flows into the biometric transaction gateway, so every
  * critical action (transfer, card change) is signed under the SAME identity
  * that was verified at login.
  */
 import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
+import { SIGNATURE_ALGORITHMS } from '../../lib/biometric/protocol';
 import {
   DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, generateVerificationCode, hashPassword, safeEqual,
   MAX_VERIFICATION_ATTEMPTS, VERIFICATION_CODE_TTL_MS,
-  type RateLimitConfig, type RateLimitStore, type SessionStore, type UserStore,
+  type LoginChallengeStore, type RateLimitConfig, type RateLimitStore, type SessionStore, type UserRecord, type UserStore,
   type VerificationCodeStore,
 } from './stores';
 
 export type AuthFailure =
   | 'invalid_request' | 'user_not_found' | 'wrong_password'
   | 'rate_limited' | 'biometric_not_enrolled' | 'biometric_verification_failed'
-  | 'session_invalid' | 'session_expired' | 'internal_error'
+  | 'session_invalid' | 'session_expired' | 'invalid_public_key' | 'internal_error'
   | 'account_frozen' | 'verification_code_invalid' | 'verification_code_expired' | 'verification_attempts_exhausted';
 
 export type AuthSuccess = { ok: true; token: string; userId: string; displayName: string; expiresAt: number };
@@ -37,6 +44,7 @@ export type VerifyCodeResult =
 export type AuthGatewayOptions = {
   users: UserStore;
   sessions: SessionStore;
+  loginChallenges: LoginChallengeStore;
   rateLimiter: RateLimitStore;
   verificationCodes: VerificationCodeStore;
   rateLimitConfig?: RateLimitConfig;
@@ -45,10 +53,12 @@ export type AuthGatewayOptions = {
 };
 
 const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const LOGIN_CHALLENGE_TTL_MS = 60_000; // 1 minute
 
 export class AuthGateway {
   private users: UserStore;
   private sessions: SessionStore;
+  private loginChallenges: LoginChallengeStore;
   private rateLimiter: RateLimitStore;
   private verificationCodes: VerificationCodeStore;
   private rateLimitConfig: RateLimitConfig;
@@ -58,6 +68,7 @@ export class AuthGateway {
   constructor(opts: AuthGatewayOptions) {
     this.users = opts.users;
     this.sessions = opts.sessions;
+    this.loginChallenges = opts.loginChallenges;
     this.rateLimiter = opts.rateLimiter;
     this.verificationCodes = opts.verificationCodes;
     this.rateLimitConfig = opts.rateLimitConfig ?? DEFAULT_RATE_LIMIT;
@@ -93,13 +104,13 @@ export class AuthGateway {
 
     const providedHash = hashPassword(password, user.salt);
     if (!safeEqual(providedHash, user.passwordHash)) {
-      const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       // After maxAttempts (3), freeze the account and issue a verification code.
       if (lockDuration > 0) {
         user.frozen = true;
         await this.users.put(user);
-        await this.sessions.deleteAllForUser(userId);
-        await this.issueVerificationCode(user);
+        this.sessions.deleteAllForUser(userId);
+        this.issueVerificationCode(user);
         return { ok: false, reason: 'account_frozen' };
       }
       return { ok: false, reason: 'wrong_password' };
@@ -146,7 +157,15 @@ export class AuthGateway {
       return { ok: false, reason: 'biometric_not_enrolled' };
     }
 
+    // The challenge must be one this server issued, unexpired and unused.
+    // take() removes it, so a captured signature can never be replayed.
+    const issued = await this.loginChallenges.take(challenge);
+    if (!issued || this.now() >= issued.expiresAt) {
+      return this.recordFailure(user, 'biometric_verification_failed');
+    }
+
     // Verify the signature against the enrolled public key
+    let verified = false;
     try {
       const spkiDer = Buffer.from(user.biometricPublicKey, 'base64');
       const publicKey = createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
@@ -154,7 +173,6 @@ export class AuthGateway {
       const challengeBytes = Buffer.from(challenge, 'utf8');
       const sigBytes = Buffer.from(signature, 'base64');
 
-      let verified = false;
       if (algorithm === 'ecdsa-p256-sha256') {
         verified = verify(null, challengeBytes, publicKey as KeyObject, sigBytes);
       } else if (algorithm === 'rsa-pkcs1-sha256') {
@@ -164,23 +182,23 @@ export class AuthGateway {
       }
 
       if (!verified) {
-        const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+        const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
         if (lockDuration > 0) {
           user.frozen = true;
           await this.users.put(user);
-          await this.sessions.deleteAllForUser(userId);
-          await this.issueVerificationCode(user);
+          this.sessions.deleteAllForUser(userId);
+          this.issueVerificationCode(user);
           return { ok: false, reason: 'account_frozen' };
         }
         return { ok: false, reason: 'biometric_verification_failed' };
       }
     } catch {
-      const lockDuration = await this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
+      const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
       if (lockDuration > 0) {
         user.frozen = true;
         await this.users.put(user);
-        await this.sessions.deleteAllForUser(userId);
-        await this.issueVerificationCode(user);
+        this.sessions.deleteAllForUser(userId);
+        this.issueVerificationCode(user);
         return { ok: false, reason: 'account_frozen' };
       }
       return { ok: false, reason: 'biometric_verification_failed' };
@@ -196,15 +214,21 @@ export class AuthGateway {
   /**
    * Issue a fresh challenge for biometric login.
    * The challenge is a random nonce that the device signs with its private key.
+   * It is stored so loginBiometric accepts it once, before it expires.
    */
-  issueBiometricChallenge(): { challenge: string; expiresAt: number } {
+  async issueBiometricChallenge(): Promise<{ challenge: string; expiresAt: number }> {
     const challenge = randomBytes(32).toString('base64url');
-    const expiresAt = this.now() + 60_000; // 1 minute
+    const expiresAt = this.now() + LOGIN_CHALLENGE_TTL_MS;
+    await this.loginChallenges.put({ challenge, expiresAt });
     return { challenge, expiresAt };
   }
 
   // -- Enroll biometric public key for login -------------------------------
 
+  /**
+   * `userId` must come from a verified session (see auth/http.ts), never
+   * from the request body: otherwise anyone could enroll a key for anyone.
+   */
   async enrollBiometric(req: {
     userId: string;
     publicKey: string;
@@ -212,6 +236,12 @@ export class AuthGateway {
   }): Promise<{ ok: true } | { ok: false; reason: AuthFailure }> {
     const { userId, publicKey, algorithm } = req;
     if (!userId || !publicKey || !algorithm) return { ok: false, reason: 'invalid_request' };
+    if (!(SIGNATURE_ALGORITHMS as readonly string[]).includes(algorithm)) return { ok: false, reason: 'invalid_request' };
+    try {
+      createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' });
+    } catch {
+      return { ok: false, reason: 'invalid_public_key' };
+    }
 
     const user = await this.users.get(userId);
     if (!user) return { ok: false, reason: 'user_not_found' };
@@ -232,15 +262,18 @@ export class AuthGateway {
       await this.sessions.delete(token);
       return { ok: false, reason: 'session_expired' };
     }
-    // Look up the user to get the real display name (not the userId).
+    // Look up the user for the real display name.  A frozen account's
+    // sessions stop working at once (this replaces deleting each session,
+    // which Redis cannot do cheaply).
     const user = await this.users.get(session.userId);
-    return { ok: true, userId: session.userId, displayName: user?.displayName ?? session.userId };
+    if (!user || user.frozen) return { ok: false, reason: 'session_invalid' };
+    return { ok: true, userId: session.userId, displayName: user.displayName };
   }
 
   // -- Logout ---------------------------------------------------------------
 
-  async logout(token: string): Promise<void> {
-    await this.sessions.delete(token);
+  logout(token: string): void {
+    this.sessions.delete(token);
   }
 
   // -- Helpers --------------------------------------------------------------
@@ -251,6 +284,21 @@ export class AuthGateway {
     const expiresAt = now + this.sessionTtlMs;
     await this.sessions.put({ token, userId, issuedAt: now, expiresAt });
     return { ok: true, token, userId, displayName, expiresAt };
+  }
+
+  /**
+   * Count a failed login.  Once the limit is reached the account is frozen
+   * and a verification code is issued; otherwise `reason` is returned.
+   */
+  private async recordFailure(user: UserRecord, reason: AuthFailure): Promise<AuthResult> {
+    const lockDuration = await this.rateLimiter.recordFailure(user.userId, this.rateLimitConfig);
+    if (lockDuration > 0) {
+      user.frozen = true;
+      await this.users.put(user);
+      await this.issueVerificationCode(user);
+      return { ok: false, reason: 'account_frozen' };
+    }
+    return { ok: false, reason };
   }
 
   // -- Verification code (account freeze recovery) -------------------------
