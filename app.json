@@ -1,31 +1,31 @@
 {
   "expo": {
-    "name": "digi · Everyday banking",
-    "slug": "digibank-demo",
-    "scheme": "digibank-demo",
+    "name": "Saga Bank",
+    "slug": "sagabank-demo",
+    "scheme": "sagabank-demo",
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#f7f8fa",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.demo.digibank"
+      "bundleIdentifier": "com.demo.sagabank"
     },
     "android": {
-      "package": "com.demo.digibank",
+      "package": "com.demo.sagabank",
       "predictiveBackGestureEnabled": true
     },
     "web": {
       "bundler": "metro",
       "output": "server",
-      "name": "digi · Everyday banking",
+      "name": "Saga Bank",
       "description": "A little clarity. A little control. Your everyday banking demo."
     },
     "plugins": [
       [
         "expo-router",
         {
-          "origin": "https://digibank-vesperlee-luna.expo.app"
+          "origin": "https://sagabank-vesperlee-luna.expo.app"
         }
       ],
       "expo-font",
@@ -40,7 +40,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow digi to record a voice prompt and turn it into text.",
+          "microphonePermission": "Allow Saga Bank to record a voice prompt and turn it into text.",
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }
@@ -48,7 +48,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow digi to verify your Face ID for secure transactions."
+          "faceIDPermission": "Allow Saga Bank to verify your Face ID for secure transactions."
         }
       ]
     ],

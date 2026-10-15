@@ -7,7 +7,7 @@ export const DEFAULT_SAVINGS_GOAL: SavingsGoal = {
 };
 
 export const INITIAL_NOTIFICATIONS: BankNotification[] = [
-  { id: 'salary', title: 'Salary received', body: 'Your September salary has arrived in your DPS Multiplier account.', read: false },
+  { id: 'salary', title: 'Salary received', body: 'Your September salary has arrived in your Saga Multiplier account.', read: false },
   { id: 'security-reminder', title: 'A little reminder', body: 'Never share your PIN or one-time password with anyone.', read: false },
 ];
 

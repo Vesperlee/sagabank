@@ -30,7 +30,7 @@
  *
  *  Challenge
  *    challenge = base64url( SHA-256( UTF-8( canonicalJson({
- *        v: 1, purpose: 'digibank-tx', userId, deviceId,
+ *        v: 1, purpose: 'sagabank-tx', userId, deviceId,
  *        draft, nonce, expiresAt }) ) ) )
  *    nonce = 32 random bytes, base64url.  expiresAt = issue time + 2 min (ms).
  *    The draft is the server-validated draft; userId/deviceId bind the
@@ -52,7 +52,7 @@
  */
 
 export const PROTOCOL_VERSION = 1;
-export const CHALLENGE_PURPOSE = 'digibank-tx';
+export const CHALLENGE_PURPOSE = 'sagabank-tx';
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 export const RECEIPT_TTL_MS = 60 * 1000;
 

@@ -161,7 +161,7 @@ function TransferSession({ visible, onClose, balanceCents }: TransferModalProps)
                     <View style={styles.sourceIcon}><Ionicons name="wallet-outline" size={20} color="#e52032" /></View>
                     <View style={styles.flex}>
                       <Text style={styles.sourceLabel}>TRANSFER FROM</Text>
-                      <Text style={styles.sourceName}>DPS Multiplier</Text>
+                      <Text style={styles.sourceName}>Saga Multiplier</Text>
                       <Text style={styles.sourceAccount}>•••• 6821</Text>
                     </View>
                     <Ionicons name="checkmark-circle" size={20} color="#e52032" />
@@ -230,7 +230,7 @@ function TransferSession({ visible, onClose, balanceCents }: TransferModalProps)
                   <Detail label="To" value={reviewed.recipient} bold />
                   <Detail label="Account number" value={reviewed.account} />
                   <View style={styles.divider} />
-                  <Detail label="From" value="DPS Multiplier" />
+                  <Detail label="From" value="Saga Multiplier" />
                   <Detail label="Account" value="•••• 6821" />
                   {!!reviewed.note && <Detail label="Note" value={reviewed.note} />}
                   <View style={styles.divider} />

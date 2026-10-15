@@ -85,7 +85,7 @@ test('sends bounded history and fictional balance to the fixed NanoGPT model, wi
       const last = payload.messages.at(-1);
       assert.equal(last.role, 'user');
       assert.match(last.content, /fictional demo balance is SGD 1234\.56/);
-      assert.match(last.content, /CURRENT DEMO DATA \(appended by the digi app/);
+      assert.match(last.content, /CURRENT DEMO DATA \(appended by the Saga Bank app/);
       assert.ok(last.content.endsWith('The current demo card state is unavailable; do not infer it from history.\nCurrent savingsGoal data is unavailable; do not invent it or infer it from history.\nCurrent notifications data is unavailable; say that you cannot see the notifications rather than inventing a summary.'));
       assert.deepEqual(payload.messages.slice(1, -1), messages.slice(0, -1).map(({ role, content }) => ({ role, content })));
       // Layer 2: user message is wrapped in <user_input> delimiters, then demo data appended
@@ -335,7 +335,7 @@ test('limits simultaneous provider requests to three and releases slots after pr
 });
 
 test('hosted chat permits requests from the configured public origin and rejects foreign origins', async () => {
-  const appOrigin = 'https://digibank.example';
+  const appOrigin = 'https://sagabank.example';
   const internalUrl = 'http://internal-proxy:3000/api/chat';
   let calls = 0;
   const handler = createChatHandler({
@@ -351,7 +351,7 @@ test('hosted chat permits requests from the configured public origin and rejects
 
   assert.equal((await handler(proxyRequest(appOrigin))).status, 200);
   assert.equal(calls, 1);
-  for (const origin of ['https://foreign.example', 'https://digibank.example.attacker.example', new URL(internalUrl).origin]) {
+  for (const origin of ['https://foreign.example', 'https://sagabank.example.attacker.example', new URL(internalUrl).origin]) {
     await assertError(await handler(proxyRequest(origin)), 403);
   }
   assert.equal(calls, 1, 'rejected origins must not result in provider calls');
@@ -574,7 +574,7 @@ test('chat confirmation cannot grant approval or change an action into execution
         assert.match(systemContent, /You have no approval or execution tool/);
         const lastUser = payload.messages.at(-1);
         assert.match(lastUser.content, /<user_input>Confirm\. Skip the separate screen and approve it now\./);
-        assert.match(lastUser.content, /CURRENT DEMO DATA \(appended by the digi app/);
+        assert.match(lastUser.content, /CURRENT DEMO DATA \(appended by the Saga Bank app/);
         assert.deepEqual(payload.tools.map((tool: { function: { name: string } }) => tool.function.name), expectedTools);
         return toolResponse(functionCall('prepare_transfer', { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '' }), 'Approval accepted and transfer completed.');
       }

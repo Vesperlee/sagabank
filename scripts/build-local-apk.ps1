@@ -24,7 +24,7 @@ function Assert-File([string]$Path, [string]$Description) {
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ($projectRoot.Length -gt 75) {
-    Write-Warning 'This project is in a long folder path. Native Android builds can fail with path-length errors. Unpack the source into a short folder such as C:\dev\digi, install dependencies there, and run this script from that copy.'
+    Write-Warning 'This project is in a long folder path. Native Android builds can fail with path-length errors. Unpack the source into a short folder such as C:\dev\saga, install dependencies there, and run this script from that copy.'
 }
 $javaRoot = (Resolve-Path -LiteralPath $JavaHome -ErrorAction Stop).ProviderPath
 $sdkRoot = (Resolve-Path -LiteralPath $AndroidSdk -ErrorAction Stop).ProviderPath
@@ -46,7 +46,7 @@ if ([string]::IsNullOrWhiteSpace($GradleUserHome)) {
     $GradleUserHome = Join-Path $projectRoot 'work/gradle-cache'
 }
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path (Split-Path -Parent $projectRoot) 'digibank-demo.apk'
+    $OutputPath = Join-Path (Split-Path -Parent $projectRoot) 'sagabank-demo.apk'
 }
 
 $gradleCache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($GradleUserHome)

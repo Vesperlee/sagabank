@@ -16,22 +16,22 @@ import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore } from './sto
 
 const MAX_BODY_BYTES = 8 * 1024;
 
-const holder = globalThis as typeof globalThis & { __digibankAuthGateway?: AuthGateway; __digibankAuthSeeded?: boolean };
+const holder = globalThis as typeof globalThis & { __sagabankAuthGateway?: AuthGateway; __sagabankAuthSeeded?: boolean };
 
 function getGateway(): AuthGateway {
-  if (!holder.__digibankAuthGateway) {
+  if (!holder.__sagabankAuthGateway) {
     const users = new MemoryUserStore();
     const sessions = new MemorySessionStore();
     const rateLimiter = new MemoryRateLimitStore();
-    holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter });
+    holder.__sagabankAuthGateway = new AuthGateway({ users, sessions, rateLimiter });
 
     // Seed demo user if not already done
-    if (!holder.__digibankAuthSeeded) {
-      holder.__digibankAuthSeeded = true;
+    if (!holder.__sagabankAuthSeeded) {
+      holder.__sagabankAuthSeeded = true;
       void seedDemoUser(users);
     }
   }
-  return holder.__digibankAuthGateway;
+  return holder.__sagabankAuthGateway;
 }
 
 function json(body: unknown, status = 200): Response {

@@ -304,12 +304,12 @@ test('store selection: Redis only with both variables; half-config or forced-Red
 
 test('startup log names the store type only, never the URL or token', () => {
   const saved = { ...process.env };
-  const holder = globalThis as { __digibankBiometricGateway?: unknown };
+  const holder = globalThis as { __sagabankBiometricGateway?: unknown };
   const lines: string[] = [];
   const orig = console.info;
   console.info = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
   try {
-    delete holder.__digibankBiometricGateway;
+    delete holder.__sagabankBiometricGateway;
     process.env.UPSTASH_REDIS_REST_URL = 'https://very-secret-host.upstash.io';
     process.env.UPSTASH_REDIS_REST_TOKEN = 'super-secret-token-value';
     defaultGateway();
@@ -319,7 +319,7 @@ test('startup log names the store type only, never the URL or token', () => {
     assert.doesNotMatch(lines.join('\n'), /very-secret-host|super-secret-token-value/);
   } finally {
     console.info = orig;
-    delete holder.__digibankBiometricGateway;
+    delete holder.__sagabankBiometricGateway;
     for (const k of ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) {
       if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
     }

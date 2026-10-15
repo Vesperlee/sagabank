@@ -37,8 +37,8 @@ export type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-const STORAGE_KEY = 'digibank_session_token';
-const USERID_KEY = 'digibank_session_userId';
+const STORAGE_KEY = 'sagabank_session_token';
+const USERID_KEY = 'sagabank_session_userId';
 
 // ── Storage helpers (web localStorage / native AsyncStorage) ──────────────
 
@@ -210,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let signature: string;
     try {
       await signer.enroll(); // Generate a key pair (in a real system this would be persistent)
-      signature = await signer.sign(challengeResult.challenge, 'Sign in to digibank');
+      signature = await signer.sign(challengeResult.challenge, 'Sign in to sagabank');
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Signing failed.' };
     }

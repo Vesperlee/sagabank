@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Modal, Platform, TextInput, useWindowDimensions, type ViewStyle, type StyleProp } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, Modal, Platform, TextInput, Image, useWindowDimensions, type ViewStyle, type StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, usePathname } from 'expo-router';
@@ -23,8 +23,10 @@ function Icon({ name, size = 22, color = C.ink }: { name: IconName; size?: numbe
 function Button({ children, onPress, style, label }: { children: React.ReactNode; onPress: () => void; style?: StyleProp<ViewStyle>; label?: string }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [style, pressed && { opacity: 0.65 }]}>{children}</Pressable>;
 }
+const SAGA_LOGO = require('../../assets/saga-logo-text.png');
 function Logo({ small = false }: { small?: boolean }) {
-  return <View style={s.logo}><View style={[s.brandMark, small && { width: 29, height: 29 }]}><Icon name="add" color="white" size={small ? 28 : 33} /></View><Text style={[s.brandName, small && { fontSize: 25 }]}>DPS</Text><View style={s.brandDivider} /><Text style={[s.digi, small && { fontSize: 16 }]}>digibank</Text></View>;
+  const height = small ? 24 : 34;
+  return <Image source={SAGA_LOGO} style={{ height, width: Math.round(height * 4.05) }} resizeMode="contain" accessibilityLabel="Saga Bank" />;
 }
 
 export default function BankApp() {
@@ -68,14 +70,14 @@ export default function BankApp() {
     setChatOpen(false);
   };
   const openInfo = (title: string, body: string, icon: IconName = 'information-circle-outline') => setInfo({ title, body, icon });
-  const money = (cents: number) => bank.hidden ? '••••••' : formatMoney(cents);
+  const money = (cents: number) => bank.hidden ? '������' : formatMoney(cents);
   const nav = [
     { key: 'home', title: 'Overview', mobile: 'Home', icon: 'grid-outline' as IconName, action: () => router.replace('/') },
     { key: 'transfer', title: 'Pay & transfer', mobile: 'Transfer', icon: 'swap-horizontal-outline' as IconName, action: () => setTransferOpen(true) },
     { key: 'cards', title: 'My cards', mobile: 'Cards', icon: 'card-outline' as IconName, action: () => router.replace('/cards') },
     { key: 'activity', title: 'Activity', mobile: 'Activity', icon: 'receipt-outline' as IconName, action: () => router.replace('/activity') },
   ];
-  const accountInfo = () => openInfo('Your DPS Multiplier account', `Account ending 6821\nCurrency: Singapore dollar (SGD)\nAvailable balance: ${bank.hidden ? 'Hidden' : `SGD ${formatMoney(bank.balanceCents)}`}\n\nThis is a demo account. Transfers update your balance for this session; refreshing the app starts a fresh demo.`, 'wallet-outline');
+  const accountInfo = () => openInfo('Your Saga Multiplier account', `Account ending 6821\nCurrency: Singapore dollar (SGD)\nAvailable balance: ${bank.hidden ? 'Hidden' : `SGD ${formatMoney(bank.balanceCents)}`}\n\nThis is a demo account. Transfers update your balance for this session; refreshing the app starts a fresh demo.`, 'wallet-outline');
   const showNotifications = () => {
     bank.markNotificationsRead();
     const body = bank.notifications.length
@@ -83,10 +85,10 @@ export default function BankApp() {
       : 'You have no notifications.';
     openInfo('Notifications', `${body}\n\nThese are sample notifications for this demo.`, 'notifications-outline');
   };
-  const showHelp = () => openInfo('Help & support', 'Ask digi about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
+  const showHelp = () => openInfo('Help & support', 'Ask Saga about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
   const showSettings = () => setInfo({
     title: 'Settings',
-    body: `Account holder: ${auth.displayName ?? 'John Doe'}\nUser ID: ${auth.userId ?? '—'}\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.\n\nLog out ends your session and requires re-authentication.`,
+    body: `Account holder: ${auth.displayName ?? 'John Doe'}\nUser ID: ${auth.userId ?? '�'}\nCurrency: SGD � Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.\n\nLog out ends your session and requires re-authentication.`,
     icon: 'settings-outline',
     action: { label: 'Reset demo to starting balance', onPress: () => { setInfo(null); setResetVerifying(true); } },
   });
@@ -105,7 +107,7 @@ export default function BankApp() {
     if (!isAgentAction(action)) return { message: 'This action is not supported. Nothing was changed.' };
     if (action.type === 'update_savings_goal') {
       if (!bank.updateSavingsGoal(action.goal)) return { message: 'Your savings goal could not be updated. Check the goal name and target amount, then try again.' };
-      return { message: `Updated your savings goal “${action.goal.name}” to SGD ${formatMoney(action.goal.targetCents)}. Your saved amount remains SGD ${formatMoney(bank.savingsGoal.savedCents)}.` };
+      return { message: `Updated your savings goal �${action.goal.name}� to SGD ${formatMoney(action.goal.targetCents)}. Your saved amount remains SGD ${formatMoney(bank.savingsGoal.savedCents)}.` };
     }
     if (action.type !== 'open_page') {
       const pending = bank.proposeAction(action);
@@ -140,9 +142,9 @@ export default function BankApp() {
   function renderCard({ large = false }: { large?: boolean } = {}) {
     return <LinearGradient colors={['#344049', '#18242b']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[s.bankCard, large && { minHeight: 228, padding: 26 }, bank.frozen && { opacity: 0.65 }]}>
       <View pointerEvents="none" style={s.cardArc} /><View pointerEvents="none" style={[s.cardArc, { right: -100, top: -15 }]} />
-      <View style={s.between}><Text style={s.cardBrand}>DPS <Text style={{ fontWeight: '400', fontSize: 12 }}> VISA DEBIT</Text></Text><Icon name={bank.frozen ? 'snow-outline' : 'wifi-outline'} color="#e1e5e7" size={20} /></View>
+      <View style={s.between}><Text style={s.cardBrand}>SAGA <Text style={{ fontWeight: '400', fontSize: 12 }}> VISA DEBIT</Text></Text><Icon name={bank.frozen ? 'snow-outline' : 'wifi-outline'} color="#e1e5e7" size={20} /></View>
       <View style={s.chip}><View style={s.chipLine} /><View style={[s.chipLine, { transform: [{ rotate: '90deg' }] }]} /></View>
-      <Text style={s.cardNumber}>••••   ••••   ••••   4281</Text>
+      <Text style={s.cardNumber}>����   ����   ����   4281</Text>
       <View style={s.between}><Text style={s.cardHolder}>JOHN DOE</Text><Text style={s.visa}>VISA</Text></View>
     </LinearGradient>;
   }
@@ -155,9 +157,9 @@ export default function BankApp() {
       {!narrow && <View style={[s.transaction, { paddingVertical: 7, borderBottomWidth: 0 }]}><Text style={[s.tableLabel, { flex: 1 }]}>TRANSACTION</Text><Text style={[s.tableLabel, { width: 146 }]}>DATE</Text><Text style={[s.tableLabel, { width: 110, textAlign: 'right' }]}>AMOUNT</Text></View>}
       {items.map((t: Transaction) => <View key={t.id} style={s.transaction}>
         <View style={[s.transactionIcon, { backgroundColor: t.background }]}><Icon name={t.icon} color={t.color} size={21} /></View>
-        <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={s.transactionName}>{t.name}</Text><Text numberOfLines={1} style={s.transactionCategory}>{narrow ? `${t.category} · ${t.date}` : t.category}</Text></View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={s.transactionName}>{t.name}</Text><Text numberOfLines={1} style={s.transactionCategory}>{narrow ? `${t.category} � ${t.date}` : t.category}</Text></View>
         {!narrow && <Text style={[s.transactionDate, { width: 146 }]}>{t.date}</Text>}
-        <Text style={[s.transactionAmount, !narrow && { width: 110 }, t.cents > 0 && { color: C.green }]}>{bank.hidden ? '••••' : `${t.cents > 0 ? '+' : '−'}${formatMoney(Math.abs(t.cents))}`}</Text>
+        <Text style={[s.transactionAmount, !narrow && { width: 110 }, t.cents > 0 && { color: C.green }]}>{bank.hidden ? '����' : `${t.cents > 0 ? '+' : '-'}${formatMoney(Math.abs(t.cents))}`}</Text>
       </View>)}
       {items.length === 0 && <View style={s.empty}><Icon name="search-outline" size={32} color={C.muted} /><Text style={s.panelTitle}>No matching transactions</Text><Text style={s.muted}>Try another name or choose a different filter.</Text></View>}
     </View>;
@@ -170,8 +172,8 @@ export default function BankApp() {
         <View style={s.sideNavigation}><Text style={s.navCaption}>YOUR EVERYDAY BANKING</Text>{nav.map(n => <Button key={n.key} onPress={n.action} style={[s.navItem, page === n.key && s.navActive]}><Icon name={n.icon} size={21} color={page === n.key ? C.red : '#77828a'} /><Text style={[s.navText, page === n.key && { color: C.red, fontWeight: '700' }]}>{n.title}</Text>{page === n.key && <View style={s.activeDot} />}</Button>)}
         <View style={s.navDivider} /><Button style={s.navItem} onPress={showHelp}><Icon name="help-buoy-outline" color={C.muted} size={21} /><Text style={s.navText}>Help & support</Text></Button><Button style={s.navItem} onPress={showSettings}><Icon name="settings-outline" color={C.muted} size={21} /><Text style={s.navText}>Settings</Text></Button></View>
         <View style={{ flex: 1, minHeight: 26 }} />
-        <View style={s.assistantPromo}><View style={s.sparkleBox}><Icon name="sparkles-outline" color={C.red} size={22} /></View><Text style={s.promoTitle}>{'A little help.\nA lot of possibility.'}</Text><Text style={s.promoBody}>Meet your everyday banking assistant.</Text><Button onPress={() => setChatOpen(true)} style={[s.inlineButton, { marginTop: 17 }]}><Text style={s.redLink}>Let’s talk</Text><Icon name="arrow-forward" size={17} color={C.red} /></Button></View>
-        <Button style={s.profile} onPress={() => openInfo('Hello, John', 'John Doe\nPersonal banking · Demo profile\n\nYou’re exploring a sample banking experience. No real account is connected.', 'person-circle-outline')}><View style={s.avatar}><Text style={s.avatarText}>JD</Text></View><View style={{ flex: 1 }}><Text style={s.profileName}>John Doe</Text><Text style={s.profileSub}>Personal account</Text></View><Icon name="chevron-forward" size={17} color={C.muted} /></Button>
+        <View style={s.assistantPromo}><View style={s.sparkleBox}><Icon name="sparkles-outline" color={C.red} size={22} /></View><Text style={s.promoTitle}>{'A little help.\nA lot of possibility.'}</Text><Text style={s.promoBody}>Meet your everyday banking assistant.</Text><Button onPress={() => setChatOpen(true)} style={[s.inlineButton, { marginTop: 17 }]}><Text style={s.redLink}>Let�s talk</Text><Icon name="arrow-forward" size={17} color={C.red} /></Button></View>
+        <Button style={s.profile} onPress={() => openInfo('Hello, John', 'John Doe\nPersonal banking � Demo profile\n\nYou�re exploring a sample banking experience. No real account is connected.', 'person-circle-outline')}><View style={s.avatar}><Text style={s.avatarText}>JD</Text></View><View style={{ flex: 1 }}><Text style={s.profileName}>John Doe</Text><Text style={s.profileSub}>Personal account</Text></View><Icon name="chevron-forward" size={17} color={C.muted} /></Button>
       </View>}
 
       <View style={s.workspace}>
@@ -192,11 +194,11 @@ export default function BankApp() {
                     <View style={s.between}><View style={s.row}><View style={s.heroIcon}><Icon name="wallet-outline" color="white" size={18} /></View><Text style={s.balanceLabel}>Total available balance</Text></View><Button style={s.eyeButton} label={bank.hidden ? 'Show balances' : 'Hide balances'} onPress={() => bank.setHidden(!bank.hidden)}><Icon name={bank.hidden ? 'eye-off-outline' : 'eye-outline'} color="white" size={21} /></Button></View>
                     <View style={[s.row, { alignItems: 'baseline', gap: 10, marginTop: 17 }]}><Text style={s.currency}>SGD</Text><Text style={[s.balance, { fontSize: narrow ? 37 : 45 }]}>{money(bank.balanceCents)}</Text></View>
                     <View style={[s.row, { gap: 7, marginTop: 10 }]}><Icon name="shield-checkmark-outline" color="#ffccd1" size={15} /><Text style={s.balanceHint}>A little peace of mind. Every day.</Text></View>
-                    <View style={s.balanceDivider} /><Button style={s.between} onPress={accountInfo}><View style={s.row}><Text style={s.accountLabel}>DPS Multiplier</Text><Text style={s.accountNumber}>•••• 6821</Text></View><View style={s.row}><Text style={s.accountDetails}>Account details</Text><Icon name="arrow-forward" color="white" size={17} /></View></Button>
+                    <View style={s.balanceDivider} /><Button style={s.between} onPress={accountInfo}><View style={s.row}><Text style={s.accountLabel}>Saga Multiplier</Text><Text style={s.accountNumber}>���� 6821</Text></View><View style={s.row}><Text style={s.accountDetails}>Account details</Text><Icon name="arrow-forward" color="white" size={17} /></View></Button>
                   </LinearGradient>
                 </View>
                 <View style={[s.secondaryColumn, columns && { flex: 1 }, !columns && { width: '100%', flex: undefined }]}>
-                  <View style={[s.panel, s.cardPanel]}><View style={[s.between, { marginBottom: 14 }]}><Text style={s.panelTitle}>Your everyday card</Text><Button onPress={() => router.replace('/cards')} label="View my card"><Icon name="arrow-forward" color={C.muted} size={19} /></Button></View>{renderCard()}<View style={[s.between, { marginTop: 13 }]}><View style={s.row}><View style={[s.statusDot, bank.frozen && { backgroundColor: '#7e94a4' }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Card frozen' : 'Active card'}</Text></View><Text style={s.mutedSmall}>Debit · SGD</Text></View></View>
+                  <View style={[s.panel, s.cardPanel]}><View style={[s.between, { marginBottom: 14 }]}><Text style={s.panelTitle}>Your everyday card</Text><Button onPress={() => router.replace('/cards')} label="View my card"><Icon name="arrow-forward" color={C.muted} size={19} /></Button></View>{renderCard()}<View style={[s.between, { marginTop: 13 }]}><View style={s.row}><View style={[s.statusDot, bank.frozen && { backgroundColor: '#7e94a4' }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Card frozen' : 'Active card'}</Text></View><Text style={s.mutedSmall}>Debit � SGD</Text></View></View>
                 </View>
               </View>
 
@@ -206,7 +208,7 @@ export default function BankApp() {
                     { title: 'Send money', icon: 'paper-plane-outline' as IconName, action: () => setTransferOpen(true) },
                     { title: 'Recurring', icon: 'repeat-outline' as IconName, action: () => setRecurringOpen(true) },
                     { title: 'My cards', icon: 'card-outline' as IconName, action: () => router.replace('/cards') },
-                    { title: 'Ask digi', icon: 'sparkles-outline' as IconName, action: () => setChatOpen(true) },
+                    { title: 'Ask Saga', icon: 'sparkles-outline' as IconName, action: () => setChatOpen(true) },
                   ].map(a => <Button key={a.title} style={s.quickAction} onPress={a.action}><View style={s.quickIcon}><Icon name={a.icon} color={C.red} size={23} /></View><Text style={[s.quickLabel, narrow && { fontSize: 11 }]}>{a.title}</Text></Button>)}</View></View>
                   <View style={{ marginTop: 22 }}>{renderTransactions()}</View>
                 </View>
@@ -214,12 +216,12 @@ export default function BankApp() {
                   <View style={s.panel}>
                     <View style={s.between}><Text style={s.panelTitle}>A little closer</Text><View style={s.goalIcon}><Icon name="sunny-outline" size={23} color="#ba8544" /></View></View>
                     <Text style={s.goalTitle}>{bank.savingsGoal.name}</Text><Text style={s.muted}>Your next chapter starts with a little saving.</Text>
-                    <View style={[s.between, { marginTop: 24, flexWrap: 'wrap' }]}><Text style={s.goalAmount}>{bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.savedCents)}`} <Text style={s.goalOf}>/ {bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.targetCents)}`}</Text></Text><Text style={s.goalPercent}>{bank.hidden ? '••' : `${goalProgress.percent}%`}</Text></View>
+                    <View style={[s.between, { marginTop: 24, flexWrap: 'wrap' }]}><Text style={s.goalAmount}>{bank.hidden ? '����' : `S$${formatMoney(bank.savingsGoal.savedCents)}`} <Text style={s.goalOf}>/ {bank.hidden ? '����' : `S$${formatMoney(bank.savingsGoal.targetCents)}`}</Text></Text><Text style={s.goalPercent}>{bank.hidden ? '��' : `${goalProgress.percent}%`}</Text></View>
                     <View style={s.progressTrack}><View style={[s.progressFill, { width: bank.hidden ? '0%' : `${goalProgress.percent}%` }]} /></View>
                     <Text style={[s.muted, { marginTop: 10 }]}>{bank.hidden ? 'Savings amounts hidden' : goalProgress.remainingCents === 0 ? 'Goal reached!' : `S$${formatMoney(goalProgress.remainingCents)} still to go`}</Text>
                     <Button style={[s.inlineButton, { marginTop: 12, minHeight: 44 }]} onPress={() => setSavingsOpen(true)}><Text style={s.redLink}>Edit savings goal</Text><Icon name="arrow-forward" color={C.red} size={16} /></Button>
                   </View>
-                  <View style={s.insightCard}><View style={s.row}><Icon name="sparkles-outline" size={19} color={C.red} /><Text style={s.insightLabel}>A LITTLE SMARTER</Text></View><Text style={s.insightTitle}>{'Big questions.\nSimple answers.'}</Text><Text style={s.insightBody}>From your balance to your next transfer, digi is here to help.</Text><Button onPress={() => setChatOpen(true)} style={s.assistantButton}><Text style={s.assistantButtonText}>Ask your assistant</Text><Icon name="arrow-forward" color={C.ink} size={17} /></Button></View>
+                  <View style={s.insightCard}><View style={s.row}><Icon name="sparkles-outline" size={19} color={C.red} /><Text style={s.insightLabel}>A LITTLE SMARTER</Text></View><Text style={s.insightTitle}>{'Big questions.\nSimple answers.'}</Text><Text style={s.insightBody}>From your balance to your next transfer, Saga is here to help.</Text><Button onPress={() => setChatOpen(true)} style={s.assistantButton}><Text style={s.assistantButtonText}>Ask your assistant</Text><Icon name="arrow-forward" color={C.ink} size={17} /></Button></View>
                 </View>
               </View>
               <View style={s.footerNote}><Icon name="lock-closed-outline" color="#99a0a6" size={13} /><Text style={s.footerText}>Made for everyday possibilities. Demo banking, no real money.</Text></View>
@@ -227,10 +229,10 @@ export default function BankApp() {
 
             {page === 'activity' && <><View style={[s.activitySummary, narrow && s.stack]}><View><Text style={s.muted}>Available in your account</Text><Text style={s.summaryAmount}>SGD {money(bank.balanceCents)}</Text></View><Button style={s.primaryButton} onPress={() => setTransferOpen(true)}><Icon name="paper-plane-outline" size={18} color="white" /><Text style={s.primaryText}>Send money</Text></Button></View>{renderTransactions({ expanded: true })}</>}
 
-            {page === 'cards' && <View style={[s.grid, !columns && s.stack]}><View style={[s.panel, { flex: columns ? 1 : undefined, maxWidth: columns ? 510 : undefined }]}><View style={[s.between, { marginBottom: 22 }]}><Text style={s.panelTitle}>DPS Visa Debit</Text><View style={s.demoBadge}><Text style={s.demoText}>DEMO CARD</Text></View></View>{renderCard({ large: true })}<View style={[s.row, { marginVertical: 24 }]}><View style={[s.statusDot, bank.frozen && { backgroundColor: C.muted }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Your card is temporarily frozen' : 'Your card is active and ready'}</Text></View><Button style={[s.secondaryButton, { marginBottom: 12 }]} onPress={() => handleAgentAction({ type: 'prepare_card_change', frozen: !bank.frozen })}><Icon name={bank.frozen ? 'sunny-outline' : 'snow-outline'} color={C.red} size={21} /><Text style={s.redLink}>{bank.frozen ? 'Unfreeze card' : 'Freeze card'}</Text></Button><Text style={[s.mutedSmall, { lineHeight: 20 }]}>Review and approve card changes on a separate screen. You can request an unfreeze anytime.</Text></View><View style={[s.panel, { flex: columns ? 1 : undefined, alignSelf: 'stretch' }]}><Text style={s.panelTitle}>Card details</Text>{[['Cardholder', 'John Doe'], ['Card number', '•••• •••• •••• 4281'], ['Linked account', 'DPS Multiplier · 6821'], ['Card type', 'Visa Debit'], ['Status', bank.frozen ? 'Frozen' : 'Active']].map(([label, value]) => <View key={label} style={s.detailRow}><Text style={s.muted}>{label}</Text><Text style={s.detailValue}>{value}</Text></View>)}<View style={[s.row, { marginTop: 24 }]}><Icon name="shield-checkmark-outline" color={C.green} /><Text style={[s.muted, { flex: 1 }]}>Only sample details are shown in this demo.</Text></View></View></View>}
+            {page === 'cards' && <View style={[s.grid, !columns && s.stack]}><View style={[s.panel, { flex: columns ? 1 : undefined, maxWidth: columns ? 510 : undefined }]}><View style={[s.between, { marginBottom: 22 }]}><Text style={s.panelTitle}>Saga Visa Debit</Text><View style={s.demoBadge}><Text style={s.demoText}>DEMO CARD</Text></View></View>{renderCard({ large: true })}<View style={[s.row, { marginVertical: 24 }]}><View style={[s.statusDot, bank.frozen && { backgroundColor: C.muted }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Your card is temporarily frozen' : 'Your card is active and ready'}</Text></View><Button style={[s.secondaryButton, { marginBottom: 12 }]} onPress={() => handleAgentAction({ type: 'prepare_card_change', frozen: !bank.frozen })}><Icon name={bank.frozen ? 'sunny-outline' : 'snow-outline'} color={C.red} size={21} /><Text style={s.redLink}>{bank.frozen ? 'Unfreeze card' : 'Freeze card'}</Text></Button><Text style={[s.mutedSmall, { lineHeight: 20 }]}>Review and approve card changes on a separate screen. You can request an unfreeze anytime.</Text></View><View style={[s.panel, { flex: columns ? 1 : undefined, alignSelf: 'stretch' }]}><Text style={s.panelTitle}>Card details</Text>{[['Cardholder', 'John Doe'], ['Card number', '���� ���� ���� 4281'], ['Linked account', 'Saga Multiplier � 6821'], ['Card type', 'Visa Debit'], ['Status', bank.frozen ? 'Frozen' : 'Active']].map(([label, value]) => <View key={label} style={s.detailRow}><Text style={s.muted}>{label}</Text><Text style={s.detailValue}>{value}</Text></View>)}<View style={[s.row, { marginTop: 24 }]}><Icon name="shield-checkmark-outline" color={C.green} /><Text style={[s.muted, { flex: 1 }]}>Only sample details are shown in this demo.</Text></View></View></View>}
           </View>
         </ScrollView>
-        <Button onPress={() => setChatOpen(true)} label="Open AI chat" style={[s.floatingChat, { bottom: desktop ? 26 : 88 + insets.bottom }]}><Icon name="sparkles" color="white" size={20} />{!narrow && <Text style={s.floatingChatText}>Ask digi</Text>}<View style={s.onlineDot} /></Button>
+        <Button onPress={() => setChatOpen(true)} label="Open AI chat" style={[s.floatingChat, { bottom: desktop ? 26 : 88 + insets.bottom }]}><Icon name="sparkles" color="white" size={20} />{!narrow && <Text style={s.floatingChatText}>Ask Saga</Text>}<View style={s.onlineDot} /></Button>
         {!desktop && <View style={[s.bottomNav, { paddingBottom: Math.max(10, insets.bottom) }]}>{nav.map(n => <Button key={n.key} onPress={n.action} style={s.bottomItem}><Icon name={n.icon} color={n.key === page ? C.red : '#7f8890'} size={22} /><Text style={[s.bottomLabel, n.key === page && { color: C.red, fontWeight: '700' }]}>{n.mobile}</Text>{page === n.key && <View style={s.bottomActive} />}</Button>)}</View>}
       </View>
     </View>
@@ -248,7 +250,6 @@ export default function BankApp() {
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' }, shell: { flex: 1, flexDirection: 'row' }, workspace: { flex: 1, minWidth: 0, backgroundColor: C.bg },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 }, between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  logo: { flexDirection: 'row', alignItems: 'center', gap: 6 }, brandMark: { width: 32, height: 32, backgroundColor: C.red, borderRadius: 8, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '45deg' }], marginRight: 5 }, brandName: { fontSize: 28, fontWeight: '800', letterSpacing: -1.2, color: C.ink }, brandDivider: { width: 1, height: 21, backgroundColor: '#dce0e3', marginHorizontal: 5 }, digi: { fontSize: 19, color: '#525d66', letterSpacing: -0.7 },
   sidebar: { width: 240, backgroundColor: '#fff', borderRightWidth: 1, borderColor: C.border, paddingTop: 31 }, sidebarLogo: { paddingHorizontal: 27, marginBottom: 46 }, sideNavigation: { paddingHorizontal: 17 }, navCaption: { fontSize: 9, letterSpacing: 1.7, fontWeight: '700', color: '#9bA2a8', marginLeft: 17, marginBottom: 19 }, navItem: { flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 49, paddingHorizontal: 17, borderRadius: 9, marginBottom: 7 }, navActive: { backgroundColor: '#fff0f1' }, navText: { fontSize: 14, fontWeight: '500', color: '#6e7982', flex: 1 }, activeDot: { height: 6, width: 6, borderRadius: 3, backgroundColor: C.red }, navDivider: { height: 1, backgroundColor: C.border, marginHorizontal: 17, marginVertical: 22 },
   assistantPromo: { marginHorizontal: 24, padding: 20, backgroundColor: '#fff5f4', borderRadius: 14, borderWidth: 1, borderColor: '#ffe6e5' }, sparkleBox: { width: 38, height: 38, borderRadius: 10, backgroundColor: '#ffe3e3', alignItems: 'center', justifyContent: 'center', marginBottom: 13 }, promoTitle: { fontSize: 18, fontWeight: '700', lineHeight: 25, letterSpacing: -0.5, color: C.ink }, promoBody: { fontSize: 12, lineHeight: 19, color: '#8a7474', marginTop: 8 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 30, paddingHorizontal: 22, paddingVertical: 24, borderTopWidth: 1, borderColor: C.border }, avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#f4e9e3', alignItems: 'center', justifyContent: 'center' }, avatarText: { fontSize: 12, fontWeight: '700', color: '#946c57' }, profileName: { fontSize: 13, fontWeight: '700', color: C.ink }, profileSub: { fontSize: 10, color: C.muted, marginTop: 4 }, headerAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#f4e9e3', alignItems: 'center', justifyContent: 'center' },

@@ -71,19 +71,19 @@ export function selectStores(env: Record<string, string | undefined> = process.e
 
 // Each API route is bundled separately; keep ONE gateway (and so one challenge
 // and receipt store) per server process by hanging it off globalThis.
-const holder = globalThis as typeof globalThis & { __digibankBiometricGateway?: { gateway: BiometricGateway; mock: boolean; store: StoreKind } };
+const holder = globalThis as typeof globalThis & { __sagabankBiometricGateway?: { gateway: BiometricGateway; mock: boolean; store: StoreKind } };
 
 /** Process-wide gateway built from env.  Rebuilt if DEMO_MOCK_BIOMETRIC changes. */
 export function defaultGateway(): BiometricGateway {
   const mock = isMockBiometricEnabled();
-  if (!holder.__digibankBiometricGateway || holder.__digibankBiometricGateway.mock !== mock) {
+  if (!holder.__sagabankBiometricGateway || holder.__sagabankBiometricGateway.mock !== mock) {
     const { kind, keys, ephemeral, audit } = selectStores();
     // Store TYPE only: never the URL or token.
     console.info(JSON.stringify({ level: 'info', event: 'biometric_store_selected', store: kind, mockBiometric: mock }));
     const gateway = createBiometricGateway({ keys, ephemeral, audit, allowMock: mock, allowSimulated: false });
-    holder.__digibankBiometricGateway = { gateway, mock, store: kind };
+    holder.__sagabankBiometricGateway = { gateway, mock, store: kind };
   }
-  return holder.__digibankBiometricGateway.gateway;
+  return holder.__sagabankBiometricGateway.gateway;
 }
 
 function json(body: unknown, status = 200) {

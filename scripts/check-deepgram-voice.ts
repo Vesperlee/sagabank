@@ -5,7 +5,7 @@ import { createDeepgramTtsHandler } from '../src/server/deepgramTts';
 async function main() {
   const response = await createDeepgramTtsHandler()(new Request('http://localhost/api/tts', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'Hello. I am digi, your banking assistant. How can I help you today?' }),
+    body: JSON.stringify({ text: 'Hello. I am Saga, your banking assistant. How can I help you today?' }),
   }));
   const data = await response.json();
   if (!response.ok) { console.error(`Deepgram speech check: HTTP ${response.status}. ${data.error}`); process.exitCode = 1; return; }

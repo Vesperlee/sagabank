@@ -287,7 +287,7 @@ export default function ChatModal({
                 <Ionicons name="sparkles" size={22} color="#e52032" />
               </View>
               <View style={styles.headerCopy}>
-                <Text style={styles.title}>digi assistant</Text>
+                <Text style={styles.title}>Saga assistant</Text>
                 <View style={styles.statusRow}>
                   <View style={styles.statusDot} />
                   <Text style={styles.statusText}>Questions · Menus · Actions with your approval</Text>
@@ -305,7 +305,7 @@ export default function ChatModal({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close digi assistant"
+                accessibilityLabel="Close Saga assistant"
                 hitSlop={4}
                 onPress={closeChat}
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
@@ -337,7 +337,7 @@ export default function ChatModal({
                   )}
                   <View style={styles.messageGroup}>
                     <Text style={[styles.sender, message.role === 'user' && styles.userSender]}>
-                      {message.role === 'assistant' ? 'digi assistant' : message.failed ? 'You · Not answered' : 'You'}
+                      {message.role === 'assistant' ? 'Saga assistant' : message.failed ? 'You · Not answered' : 'You'}
                     </Text>
                     <View style={[styles.bubble, message.role === 'user' && styles.userBubble]}>
                       <Text style={[styles.messageText, message.role === 'user' && styles.userText]}>
@@ -349,9 +349,9 @@ export default function ChatModal({
                 </View>
               ))}
               {isSending && (
-                <View style={styles.pending} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel="digi assistant is thinking">
+                <View style={styles.pending} accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel="Saga assistant is thinking">
                   <ActivityIndicator size="small" color="#e52032" />
-                  <Text style={styles.pendingText}>digi is thinking…</Text>
+                  <Text style={styles.pendingText}>Saga is thinking…</Text>
                 </View>
               )}
               {failedRequest && (
@@ -398,7 +398,7 @@ export default function ChatModal({
                     onChangeText={setDraft}
                     placeholder="Ask about your banking…"
                     placeholderTextColor="#8b949a"
-                    accessibilityLabel="Message digi assistant"
+                    accessibilityLabel="Message Saga assistant"
                     style={styles.input}
                     maxLength={2000}
                     returnKeyType="send"

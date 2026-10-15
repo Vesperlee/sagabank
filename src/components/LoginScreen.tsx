@@ -14,7 +14,7 @@
  * SAME userId that was verified here.
  */
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,16 +22,16 @@ import { useAuth } from '../context/AuthContext';
 
 const C = { red: '#e52032', ink: '#1c2930', muted: '#78828a', border: '#eceef0', bg: '#f7f8fa', pink: '#fff0f1', green: '#278368' };
 
+const SAGA_LOGO = require('../../assets/saga-logo-text.png');
+
 function Logo() {
   return (
-    <View style={s.logo}>
-      <View style={s.brandMark}>
-        <Ionicons name="add" color="white" size={33} />
-      </View>
-      <Text style={s.brandName}>DPS</Text>
-      <View style={s.brandDivider} />
-      <Text style={s.digi}>digibank</Text>
-    </View>
+    <Image
+      source={SAGA_LOGO}
+      style={{ height: 34, width: 138 }}
+      resizeMode="contain"
+      accessibilityLabel="Saga Bank"
+    />
   );
 }
 
@@ -265,12 +265,7 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' },
   flex: { flex: 1 },
   content: { alignItems: 'center', paddingHorizontal: 24, paddingBottom: 40 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 28 },
-  logo: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  brandMark: { width: 32, height: 32, backgroundColor: C.red, borderRadius: 8, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '45deg' }], marginRight: 5 },
-  brandName: { fontSize: 28, fontWeight: '800', letterSpacing: -1.2, color: C.ink },
-  brandDivider: { width: 1, height: 21, backgroundColor: '#dce0e3', marginHorizontal: 5 },
-  digi: { fontSize: 19, color: '#525d66', letterSpacing: -0.7 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 28 },
   heroCard: { width: '100%', maxWidth: 460, borderRadius: 16, padding: 27, overflow: 'hidden', marginBottom: 24 },
   heroCircle: { position: 'absolute', height: 480, width: 480, borderRadius: 240, backgroundColor: 'rgba(255,255,255,0.055)', top: -160, right: -230 },
   heroCircleTwo: { position: 'absolute', height: 380, width: 380, borderRadius: 190, backgroundColor: 'rgba(255,255,255,0.045)', bottom: -290, left: 40 },

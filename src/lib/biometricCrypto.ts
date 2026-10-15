@@ -2,7 +2,7 @@
  * Biometric challenge-response cryptography for critical transaction verification.
  *
  * Flow:
- *   1. digibank generates a random **challenge** (nonce) when a critical action
+ *   1. sagabank generates a random **challenge** (nonce) when a critical action
  *      (e.g. transfer) is requested.
  *   2. The user's **Face ID** is scanned. The scan result (success/fail) acts as
  *      the biometric gate: only on success can a **private key** be derived.
@@ -49,7 +49,7 @@ export type BiometricVerdict = Readonly<{
 export const CHALLENGE_LIFETIME_MS = 60_000;
 
 /** Seed used for deterministic key derivation from the biometric secret. */
-const KEY_DERIVATION_INFO = 'digibank-biometric-v1';
+const KEY_DERIVATION_INFO = 'sagabank-biometric-v1';
 
 // ── Encoding helpers ─────────────────────────────────────────────────────
 

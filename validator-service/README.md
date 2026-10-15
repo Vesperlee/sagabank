@@ -1,6 +1,6 @@
 # Validator Service
 
-Independent Validation Agent for the DigiBank conversational assistant.
+Independent Validation Agent for the SagaBank conversational assistant.
 
 Re-interprets the raw user transcript with NanoGPT GLM-5.3 Thinking (a different model than the Planner) and compares the result against the Planner's draft field-by-field. If the two interpretations disagree, the transaction is **frozen** — never silently passed.
 

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$ApkPath = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'digibank-demo.apk'),
+    [string]$ApkPath = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'sagabank-demo.apk'),
     [Parameter(Mandatory = $true)][string]$JavaHome,
     [Parameter(Mandatory = $true)][string]$AndroidSdk,
     [string]$ExpectedOrigin,
@@ -83,12 +83,12 @@ $versionName = $Matches[3]
 if ($package -ne $expectedPackage) { throw "Unexpected Android package: $package" }
 if ($metadata -match '(?m)^application-debuggable') { throw 'The APK is debuggable; a release APK was expected.' }
 
-if (-not ('DigiApkVerification.ByteScanner' -as [type])) {
+if (-not ('SagaApkVerification.ByteScanner' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Collections.Generic;
-namespace DigiApkVerification {
+namespace SagaApkVerification {
     public static class ByteScanner {
         // KMP retains partial matches across read boundaries, including in binary entries.
         public static string[] Find(Stream input, byte[][] patterns, string[] labels) {
@@ -154,7 +154,7 @@ try {
         if ($entry.Length -eq 0) { continue }
         $stream = $entry.Open()
         try {
-            $hits = [DigiApkVerification.ByteScanner]::Find($stream, $patterns.ToArray(), $labels.ToArray())
+            $hits = [SagaApkVerification.ByteScanner]::Find($stream, $patterns.ToArray(), $labels.ToArray())
             foreach ($hit in $hits) {
                 if ($hit -eq 'BACKEND_ORIGIN') { $foundOrigin = $true }
                 else { $null = $secretHits.Add($hit) }

@@ -2,7 +2,7 @@
  * Shared schema definitions for the Validator service.
  *
  * These mirror the webapp's `AgentAction` union (src/lib/agent.ts in the
- * digibank project) so the Validator can compare field-by-field against the
+ * sagabank project) so the Validator can compare field-by-field against the
  * Planner's normalised draft.
  *
  * The `intentType` field is added uniformly so both the Validator's own LLM

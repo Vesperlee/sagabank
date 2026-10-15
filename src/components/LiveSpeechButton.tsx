@@ -33,7 +33,7 @@ export default function LiveSpeechButton(props: LiveSpeechButtonProps) {
 
   const label = running ? 'Stop live conversation' : 'Start live conversation with spoken replies';
   const status = processing
-    ? state === 'connecting' ? 'Connecting voice…' : state === 'thinking' ? 'digi is thinking…' : state === 'speaking' ? 'digi is speaking…' : 'Ending voice…'
+    ? state === 'connecting' ? 'Connecting voice…' : state === 'thinking' ? 'Saga is thinking…' : state === 'speaking' ? 'Saga is speaking…' : 'Ending voice…'
     : listening
       ? interimTranscript
         ? `"${interimTranscript}"`

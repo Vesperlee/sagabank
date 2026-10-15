@@ -9,7 +9,7 @@ export function createSpeechPlayer() {
     async play(base64: string, signal: AbortSignal) {
       signal.throwIfAborted();
       if (closed) throw new Error('Speech playback stopped.');
-      const file = new File(Paths.cache, `digi-speech-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
+      const file = new File(Paths.cache, `saga-speech-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
       let player: ReturnType<typeof createAudioPlayer> | null = null;
       try {
         file.write(base64, { encoding: 'base64' });
