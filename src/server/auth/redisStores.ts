@@ -39,25 +39,40 @@ abstract class RedisAuthStore {
     if (ms <= 0) throw new StoreUnavailableError('Refusing to store an already-expired record.');
     return ms;
   }
+}
 
-  put(record: SessionRecord): void {
-    // Fire and forget - the gateway doesn't await put() for sessions.
-    this.call(() => this.redis.set(this.key(record.token), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
+export class RedisUserStore extends RedisAuthStore implements UserStore {
+  async get(userId: string) {
+    return parseJson<UserRecord>(await this.call(() => this.redis.get(`${this.prefix}user:${userId}`)));
+  }
+
+  async put(record: UserRecord) {
+    await this.call(() => this.redis.set(`${this.prefix}user:${record.userId}`, JSON.stringify(record)));
+  }
+}
+
+export class RedisSessionStore extends RedisAuthStore implements SessionStore {
+  async put(record: SessionRecord) {
+    await this.call(() => this.redis.set(`${this.prefix}session:${record.token}`, JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
   }
 
   async get(token: string) {
     return parseJson<SessionRecord>(await this.call(() => this.redis.get(`${this.prefix}session:${token}`)));
   }
 
-  delete(token: string): void {
-    this.call(() => this.redis.del(this.key(token))).catch(() => undefined);
+  async delete(token: string) {
+    await this.call(() => this.redis.del(`${this.prefix}session:${token}`));
+  }
+}
+
+export class RedisLoginChallengeStore extends RedisAuthStore implements LoginChallengeStore {
+  async put(record: LoginChallengeRecord) {
+    await this.call(() => this.redis.set(`${this.prefix}login-ch:${record.challenge}`, JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
   }
 
-  deleteAllForUser(userId: string): void {
-    // Redis doesn't have an efficient "delete by field" for this key scheme.
-    // Sessions auto-expire by TTL; for a full "logout everywhere" we would
-    // need a reverse index. For the demo, sessions will expire on their own.
-    // The freeze itself (user.frozen = true) is the real security gate.
+  /** GETDEL: atomic, so two concurrent logins cannot both use one challenge. */
+  async take(challenge: string) {
+    return parseJson<LoginChallengeRecord>(await this.call(() => this.redis.getdel(`${this.prefix}login-ch:${challenge}`)));
   }
 }
 
@@ -69,12 +84,9 @@ abstract class RedisAuthStore {
 export class RedisRateLimitStore extends RedisAuthStore implements RateLimitStore {
   private key(identifier: string) { return `${this.prefix}rate:${identifier}`; }
 
-  checkLock(identifier: string): number {
-    // Synchronous in the interface, but we need async Redis.
-    // The gateway calls this before recordFailure; we return 0 and let
-    // the recordFailure check handle locking. The lock state is also
-    // checked implicitly via the user.frozen flag which persists in Redis.
-    return 0;
+  async checkLock(identifier: string) {
+    const r = parseJson<RateLimitRecord>(await this.call(() => this.redis.get(this.key(identifier))));
+    return r ? Math.max(0, r.lockedUntil - this.now()) : 0;
   }
 
   async recordFailure(identifier: string, config: RateLimitConfig) {
@@ -102,41 +114,24 @@ export class RedisRateLimitStore extends RedisAuthStore implements RateLimitStor
 export class RedisVerificationCodeStore extends RedisAuthStore implements VerificationCodeStore {
   private key(userId: string) { return `${this.prefix}vc:${userId}`; }
 
-  private ttl(expiresAt: number) {
-    const ms = expiresAt - this.now();
-    return ms > 0 ? ms : 1;
+  async put(record: VerificationCodeRecord) {
+    await this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) }));
   }
 
-  put(record: VerificationCodeRecord): void {
-    this.call(() => this.redis.set(this.key(record.userId), JSON.stringify(record), { px: this.ttl(record.expiresAt) })).catch(() => undefined);
+  async get(userId: string) {
+    const r = parseJson<VerificationCodeRecord>(await this.call(() => this.redis.get(this.key(userId))));
+    return r && this.now() < r.expiresAt ? r : null;
   }
 
-  async get(userId: string): Promise<VerificationCodeRecord | null> {
-    const raw = await this.call(() => this.redis.get(this.key(userId)));
-    const r = parseJson<VerificationCodeRecord>(raw);
-    if (!r) return null;
-    if (this.now() >= r.expiresAt) {
-      this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
-      return null;
-    }
-    return r;
+  async delete(userId: string) {
+    await this.call(() => this.redis.del(this.key(userId)));
   }
 
-  delete(userId: string): void {
-    this.call(() => this.redis.del(this.key(userId))).catch(() => undefined);
-  }
-
-  incrementAttempt(userId: string): void {
-    // Read-modify-write: for a demo this is fine. For high concurrency we
-    // would use a Redis HINCRBY, but the verification code store interface
-    // doesn't expose that level of detail.
-    this.call(async () => {
-      const raw = await this.redis.get(this.key(userId));
-      const r = parseJson<VerificationCodeRecord>(raw);
-      if (r) {
-        r.attempts++;
-        await this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) });
-      }
-    }).catch(() => undefined);
+  /** Read-modify-write (not atomic); attempts are also capped by the code's short TTL. */
+  async incrementAttempt(userId: string) {
+    const r = await this.get(userId);
+    if (!r) return;
+    r.attempts++;
+    await this.call(() => this.redis.set(this.key(userId), JSON.stringify(r), { px: this.ttl(r.expiresAt) }));
   }
 }

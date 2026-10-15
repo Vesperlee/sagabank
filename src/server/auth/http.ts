@@ -8,98 +8,94 @@
  *   POST /api/auth/enroll-biometric   (X-Session-Token) { publicKey, algorithm } -> { ok }
  *   GET  /api/auth/verify-session     (X-Session-Token header) -> { ok, userId, displayName }
  *   POST /api/auth/logout             (X-Session-Token header) -> { ok }
+ *   POST /api/auth/request-code       { userId } -> { maskedPhone, demoCode }   (frozen accounts only)
+ *   POST /api/auth/verify-code        { userId, code } -> session token, unfreezes the account
  *
- * Environment: none required.  Demo user is seeded on first request.
+ * Every other server route that needs a signed-in user calls
+ * authenticateRequest() from here.
+ *
+ * Storage: with UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN set (as on
+ * EAS Hosting), users, sessions and login challenges live in Redis, so every
+ * server instance sees the same sessions.  Otherwise they are in memory.  The
+ * same BIOMETRIC_STORE setting as the biometric gateway applies: 'local'
+ * forces memory, and 'redis' or a half-set config fails closed.
+ * The demo user is seeded on first use.
  */
+import { createUpstashClient } from '../biometric/upstashClient';
+import type { RedisLike } from '../biometric/redisStores';
+import { StoreUnavailableError } from '../biometric/stores';
 import { AuthGateway, seedDemoUser } from './gateway';
-import { MemorySessionStore, MemoryUserStore, MemoryRateLimitStore, MemoryVerificationCodeStore } from './stores';
+import {
+  RedisLoginChallengeStore, RedisRateLimitStore, RedisSessionStore, RedisUserStore, RedisVerificationCodeStore,
+} from './redisStores';
+import {
+  MemoryLoginChallengeStore, MemoryRateLimitStore, MemorySessionStore, MemoryUserStore, MemoryVerificationCodeStore,
+  type LoginChallengeStore, type RateLimitStore, type SessionStore, type UserStore, type VerificationCodeStore,
+} from './stores';
 
 const MAX_BODY_BYTES = 8 * 1024;
 
-type Stores = {
-  users: MemoryUserStore | RedisUserStore;
-  sessions: MemorySessionStore | RedisSessionStore;
-  rateLimiter: MemoryRateLimitStore | RedisRateLimitStore;
-  verificationCodes: MemoryVerificationCodeStore | RedisVerificationCodeStore;
+type AuthStores = {
+  kind: 'redis' | 'local' | 'unavailable';
+  users: UserStore;
+  sessions: SessionStore;
+  loginChallenges: LoginChallengeStore;
+  rateLimiter: RateLimitStore;
+  verificationCodes: VerificationCodeStore;
 };
 
-/**
- * Pick stores from the environment. When UPSTASH_REDIS_REST_URL and
- * UPSTASH_REDIS_REST_TOKEN are both set, use Redis-backed stores so state
- * (including the frozen flag) persists across serverless requests. Otherwise
- * fall back to in-memory stores for local development.
- */
-function selectStores(env: Record<string, string | undefined> = process.env): Stores {
+const unavailable = (): never => { throw new StoreUnavailableError('Auth store is not configured.'); };
+
+/** Same selection rules as the biometric gateway's selectStores(). */
+export function selectAuthStores(env: Record<string, string | undefined> = process.env, makeRedis?: (url: string, token: string) => RedisLike): AuthStores {
   const url = env.UPSTASH_REDIS_REST_URL?.trim();
   const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  const mode = env.AUTH_STORE?.trim().toLowerCase();
-
-  const local = (): Stores => ({
-    users: new MemoryUserStore(),
-    sessions: new MemorySessionStore(),
-    rateLimiter: new MemoryRateLimitStore(),
-    verificationCodes: new MemoryVerificationCodeStore(),
+  const mode = env.BIOMETRIC_STORE?.trim().toLowerCase();
+  const local = (): AuthStores => ({
+    kind: 'local', users: new MemoryUserStore(), sessions: new MemorySessionStore(), loginChallenges: new MemoryLoginChallengeStore(),
+    rateLimiter: new MemoryRateLimitStore(), verificationCodes: new MemoryVerificationCodeStore(),
   });
-
   if (mode === 'local') return local();
-
   if (url && token) {
-    const redis: RedisLike = createUpstashClient(url, token);
+    const redis = (makeRedis ?? createUpstashClient)(url, token);
     return {
-      users: new RedisUserStore(redis),
-      sessions: new RedisSessionStore(redis),
-      rateLimiter: new RedisRateLimitStore(redis),
-      verificationCodes: new RedisVerificationCodeStore(redis),
+      kind: 'redis', users: new RedisUserStore(redis), sessions: new RedisSessionStore(redis), loginChallenges: new RedisLoginChallengeStore(redis),
+      rateLimiter: new RedisRateLimitStore(redis), verificationCodes: new RedisVerificationCodeStore(redis),
     };
   }
-
-  // If mode is 'redis' or one of the env vars is set but not both, fail
-  // closed by using local stores (which won't persist on serverless, but
-  // at least won't crash). Log a warning.
   if (mode === 'redis' || url || token) {
-    console.warn('[auth] Redis was requested but credentials are incomplete; falling back to local stores. The frozen flag will NOT persist across requests on serverless.');
+    return {
+      kind: 'unavailable',
+      users: { get: async () => unavailable(), put: async () => unavailable() },
+      sessions: { get: async () => unavailable(), put: async () => unavailable(), delete: async () => unavailable() },
+      loginChallenges: { put: async () => unavailable(), take: async () => unavailable() },
+      rateLimiter: { checkLock: async () => unavailable(), recordFailure: async () => unavailable(), reset: async () => unavailable() },
+      verificationCodes: { put: async () => unavailable(), get: async () => unavailable(), delete: async () => unavailable(), incrementAttempt: async () => unavailable() },
+    };
   }
-
   return local();
 }
 
-const holder = globalThis as typeof globalThis & {
-  __digibankAuthGateway?: AuthGateway;
-  __digibankAuthSeeded?: boolean;
-  __digibankAuthSeedPromise?: Promise<void>;
-};
-
-function getGateway(): AuthGateway {
-  if (!holder.__digibankAuthGateway) {
-    const users = new MemoryUserStore();
-    const sessions = new MemorySessionStore();
-    const rateLimiter = new MemoryRateLimitStore();
-    const verificationCodes = new MemoryVerificationCodeStore();
-    holder.__digibankAuthGateway = new AuthGateway({ users, sessions, rateLimiter, verificationCodes });
-
-    // Seed demo user - store the promise so callers can await it before
-    // processing the first login request.  This prevents a race where the
-    // first login arrives before seeding completes (the user wouldn't exist
-    // yet, causing a spurious "user_not_found" on the first attempt).
-    if (!holder.__digibankAuthSeeded) {
-      holder.__digibankAuthSeeded = true;
-      holder.__digibankAuthSeedPromise = seedDemoUser(users);
-    }
-  }
-  return holder.__digibankAuthGateway;
-}
+const holder = globalThis as typeof globalThis & { __digibankAuthGateway?: { gateway: AuthGateway; seeded: Promise<void> } };
 
 /**
- * Ensure the demo user has been seeded before handling a login request.
- * This resolves the first-attempt login failure where the user record
- * wasn't yet in the store when the first login arrived.
+ * Process-wide gateway (each API route is bundled separately, so share it via
+ * globalThis).  Every caller awaits the demo-user seed, so the first login
+ * never races it.
  */
-async function ensureSeeded(): Promise<void> {
-  getGateway();
-  if (holder.__digibankAuthSeedPromise) {
-    await holder.__digibankAuthSeedPromise;
-    holder.__digibankAuthSeedPromise = undefined;
+async function getGateway(): Promise<AuthGateway> {
+  if (!holder.__digibankAuthGateway) {
+    const { users, sessions, loginChallenges, rateLimiter, verificationCodes } = selectAuthStores();
+    const gateway = new AuthGateway({ users, sessions, loginChallenges, rateLimiter, verificationCodes });
+    // Seeding retries on the next request if the store was unavailable.
+    const seeded = seedDemoUser(users).catch((err) => {
+      holder.__digibankAuthGateway = undefined;
+      throw err;
+    });
+    holder.__digibankAuthGateway = { gateway, seeded };
   }
+  await holder.__digibankAuthGateway.seeded;
+  return holder.__digibankAuthGateway.gateway;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -261,10 +257,12 @@ export async function verifySessionHandler(request: Request): Promise<Response> 
 // ── Logout ─────────────────────────────────────────────────────────────────
 
 export async function logoutHandler(request: Request): Promise<Response> {
-  const token = getSessionToken(request);
-  const gateway = getGateway();
-  gateway.logout(token);
-  return json({ ok: true });
+  try {
+    await (await getGateway()).logout(getSessionToken(request));
+    return json({ ok: true });
+  } catch (err) {
+    return failure(err);
+  }
 }
 
 // ── Request verification code (for frozen accounts) ──────────────────────
