@@ -17,6 +17,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { isAgentAction, type AgentAction } from '../lib/agent';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
 import { useBank, type RecentTransfer } from '../context/BankContext';
+import type { Holding } from '../lib/market';
 import type { BankNotification, SavingsGoal } from '../lib/demoData';
 import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
@@ -40,6 +41,7 @@ type ChatRequest = {
   savingsGoal: SavingsGoal;
   notifications: BankNotification[];
   recentTransfers: RecentTransfer[];
+  holdings: Holding[];
 };
 
 type FailedRequest = {
@@ -78,7 +80,7 @@ export default function ChatModal({
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
-  const { savingsGoal, notifications, recentTransfers } = useBank();
+  const { savingsGoal, notifications, recentTransfers, holdings } = useBank();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
@@ -101,7 +103,7 @@ export default function ChatModal({
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
     setMessages(nextMessages);
-    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers }, signal);
+    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings }, signal);
   }
 
   const liveVoiceBusy = liveSpeech.phase !== 'idle';
@@ -218,7 +220,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings });
   }
 
   function retryLastMessage() {
@@ -230,6 +232,7 @@ export default function ChatModal({
       savingsGoal,
       notifications,
       recentTransfers,
+      holdings,
     });
   }
 

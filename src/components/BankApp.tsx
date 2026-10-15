@@ -9,8 +9,10 @@ import type { BiometricAuthResult } from '../context/BiometricContext';
 import { useAuth } from '../context/AuthContext';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import { formatMoney } from '../lib/banking';
+import { formatShares, sgdCentsForShares } from '../lib/market';
 import TransferModal from './TransferModal';
 import RecurringTransferModal from './RecurringTransferModal';
+import InvestModal from './InvestModal';
 import ChatModal from './ChatModal';
 import ActionApprovalModal from './ActionApprovalModal';
 import SavingsGoalModal from './SavingsGoalModal';
@@ -25,6 +27,11 @@ function Button({ children, onPress, style, label }: { children: React.ReactNode
 }
 function Logo({ small = false }: { small?: boolean }) {
   return <View style={s.logo}><View style={[s.brandMark, small && { width: 29, height: 29 }]}><Icon name="add" color="white" size={small ? 28 : 33} /></View><Text style={[s.brandName, small && { fontSize: 25 }]}>DPS</Text><View style={s.brandDivider} /><Text style={[s.digi, small && { fontSize: 16 }]}>digibank</Text></View>;
+}
+
+/** Today's date for the dashboard chip, e.g. "Thu, 15 Oct 2026". */
+function todayLabel(): string {
+  return new Date().toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export default function BankApp() {
@@ -42,6 +49,7 @@ export default function BankApp() {
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [savingsOpen, setSavingsOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
+  const [investOpen, setInvestOpen] = useState(false);
   const [info, setInfo] = useState<{ title: string; body: string; icon: IconName; action?: { label: string; onPress: () => void } } | null>(null);
   // Reset-to-starting-balance also needs a verified signature + receipt.
   const ledger = useLedger();
@@ -116,6 +124,8 @@ export default function BankApp() {
           ? `Prepared a demo transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}. Awaiting your approval on the separate review screen. No money has moved.`
           : action.type === 'prepare_recurring_transfer'
           ? `Prepared a ${action.transfer.recurrence} recurring transfer of SGD ${formatMoney(action.transfer.amountCents)} to ${action.transfer.recipient}, starting ${action.transfer.nextDate}. Awaiting your approval on the separate review screen. No recurring transfer has been set up.`
+          : action.type === 'prepare_stock_order'
+          ? `Prepared an order to ${action.order.side} ${formatShares(action.order.shareUnits)} ${action.order.symbol} shares for about SGD ${formatMoney(sgdCentsForShares(action.order.priceUsdCents, action.order.shareUnits, action.order.fxRateMicros))}. Approve it on the separate review screen within 2 minutes, while the price is held. Nothing has been ${action.order.side === 'buy' ? 'bought' : 'sold'}.`
           : `Prepared a request to ${action.frozen ? 'freeze' : 'unfreeze'} your demo card. Awaiting your approval on the separate review screen. The card has not changed.`,
         approvalId: pending.id,
       };
@@ -126,13 +136,14 @@ export default function BankApp() {
       case 'cards': router.replace('/cards'); break;
       case 'transfer': setTransferOpen(true); break;
       case 'recurring': setRecurringOpen(true); break;
+      case 'invest': setInvestOpen(true); break;
       case 'notifications': showNotifications(); break;
       case 'account': accountInfo(); break;
       case 'help': showHelp(); break;
       case 'preferences': showSettings(); break;
       case 'savings': setSavingsOpen(true); break;
     } });
-    const labels = { overview: 'Overview', activity: 'Activity', cards: 'My cards', transfer: 'Pay & transfer', recurring: 'Recurring transfers', notifications: 'Notifications', account: 'Account details', help: 'Help & support', preferences: 'Settings', savings: 'Savings goal' };
+    const labels = { overview: 'Overview', activity: 'Activity', cards: 'My cards', transfer: 'Pay & transfer', recurring: 'Recurring transfers', invest: 'Invest', notifications: 'Notifications', account: 'Account details', help: 'Help & support', preferences: 'Settings', savings: 'Savings goal' };
     return { message: `Opened ${labels[action.page]}.` };
   };
   const filteredTransactions = bank.transactions.filter(t => `${t.name} ${t.category}`.toLowerCase().includes(query.toLowerCase()) && (filter === 'All' || (filter === 'Money in' ? t.cents > 0 : t.cents < 0)));
@@ -182,7 +193,7 @@ export default function BankApp() {
 
         <ScrollView style={s.scroll} contentContainerStyle={[s.content, { padding: desktop ? 32 : 20, paddingBottom: 100 }]} showsVerticalScrollIndicator={false}>
           <View style={s.contentInner}>
-            <View style={[s.between, { marginBottom: desktop ? 26 : 22, alignItems: 'flex-end' }]}><View style={{ flex: 1 }}><Text style={s.eyebrow}>{page === 'home' ? 'A GOOD DAY STARTS HERE' : page === 'cards' ? 'MADE FOR YOUR EVERYDAY' : 'EVERY LITTLE DETAIL'}</Text><Text style={[s.heading, { fontSize: narrow ? 30 : 34 }]}>{page === 'home' ? 'Hello, John' : page === 'cards' ? 'Your cards' : 'Your activity'}{page === 'home' && <Text style={{ color: C.red }}>.</Text>}</Text><Text style={[s.subtitle, narrow && { fontSize: 13 }]}>{page === 'home' ? 'Life moves. Your money moves with you.' : page === 'cards' ? 'A little more control, wherever life takes you.' : 'Your everyday money, all in one place.'}</Text></View>{desktop && <View style={s.dateChip}><Icon name="calendar-outline" size={16} color={C.muted} /><Text style={s.dateText}>Wed, 30 Sep 2026</Text></View>}</View>
+            <View style={[s.between, { marginBottom: desktop ? 26 : 22, alignItems: 'flex-end' }]}><View style={{ flex: 1 }}><Text style={s.eyebrow}>{page === 'home' ? 'A GOOD DAY STARTS HERE' : page === 'cards' ? 'MADE FOR YOUR EVERYDAY' : 'EVERY LITTLE DETAIL'}</Text><Text style={[s.heading, { fontSize: narrow ? 30 : 34 }]}>{page === 'home' ? 'Hello, John' : page === 'cards' ? 'Your cards' : 'Your activity'}{page === 'home' && <Text style={{ color: C.red }}>.</Text>}</Text><Text style={[s.subtitle, narrow && { fontSize: 13 }]}>{page === 'home' ? 'Life moves. Your money moves with you.' : page === 'cards' ? 'A little more control, wherever life takes you.' : 'Your everyday money, all in one place.'}</Text></View>{desktop && <View style={s.dateChip}><Icon name="calendar-outline" size={16} color={C.muted} /><Text style={s.dateText}>{todayLabel()}</Text></View>}</View>
 
             {page === 'home' && <>
               <View style={[s.grid, !columns && s.stack]}>
@@ -205,6 +216,7 @@ export default function BankApp() {
                   <View style={[s.panel, { paddingBottom: 20 }]}><Text style={s.panelTitle}>What would you like to do?</Text><View style={s.quickActions}>{[
                     { title: 'Send money', icon: 'paper-plane-outline' as IconName, action: () => setTransferOpen(true) },
                     { title: 'Recurring', icon: 'repeat-outline' as IconName, action: () => setRecurringOpen(true) },
+                    { title: 'Invest', icon: 'trending-up-outline' as IconName, action: () => setInvestOpen(true) },
                     { title: 'My cards', icon: 'card-outline' as IconName, action: () => router.replace('/cards') },
                     { title: 'Ask digi', icon: 'sparkles-outline' as IconName, action: () => setChatOpen(true) },
                   ].map(a => <Button key={a.title} style={s.quickAction} onPress={a.action}><View style={s.quickIcon}><Icon name={a.icon} color={C.red} size={23} /></View><Text style={[s.quickLabel, narrow && { fontSize: 11 }]}>{a.title}</Text></Button>)}</View></View>
@@ -237,6 +249,7 @@ export default function BankApp() {
 
     <TransferModal visible={transferOpen} onClose={() => setTransferOpen(false)} balanceCents={bank.balanceCents} />
     <RecurringTransferModal visible={recurringOpen} onClose={() => setRecurringOpen(false)} balanceCents={bank.balanceCents} />
+    <InvestModal visible={investOpen} onClose={() => setInvestOpen(false)} />
     <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
     {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
     {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}

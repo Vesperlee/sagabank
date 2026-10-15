@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useBiometric, type BiometricAuthResult } from '../context/BiometricContext';
@@ -30,7 +30,9 @@ export type BiometricChallengeModalProps = {
   onClose: () => void;
 };
 
-type Stage = 'scanning' | 'success' | 'failed';
+// 'confirm' (web only): a browser has no Face ID hardware, so the user must tap to confirm.
+type Stage = 'confirm' | 'scanning' | 'success' | 'failed';
+const INITIAL_STAGE: Stage = Platform.OS === 'web' ? 'confirm' : 'scanning';
 
 type StatusStep = { label: string; done: boolean; active: boolean };
 
@@ -45,7 +47,7 @@ const INITIAL_STEPS: StatusStep[] = [
 export default function BiometricChallengeModal({ visible, actionLabel, draft, onResult, onClose }: BiometricChallengeModalProps) {
   const { height, width } = useWindowDimensions();
   const { authenticate, mode } = useBiometric();
-  const [stage, setStage] = useState<Stage>('scanning');
+  const [stage, setStage] = useState<Stage>(INITIAL_STAGE);
   const [result, setResult] = useState<BiometricAuthResult | null>(null);
   const [statusSteps, setStatusSteps] = useState<StatusStep[]>(INITIAL_STEPS);
   const ranRef = useRef(false);
@@ -117,12 +119,20 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
     }, 1200);
   }, [authenticate, actionLabel, draft, onResult]);
 
-  // Run the biometric cycle when the modal becomes visible.
+  // Native: run the cycle when the modal becomes visible (the system Face ID
+  // prompt is the gate).  Web: wait for the user's explicit confirmation.
   useEffect(() => {
-    if (!visible || ranRef.current) return;
+    if (!visible || ranRef.current || INITIAL_STAGE !== 'scanning') return;
     ranRef.current = true;
     void runBiometricCycle();
   }, [visible, runBiometricCycle]);
+
+  const confirmOnWeb = () => {
+    if (ranRef.current) return;
+    ranRef.current = true;
+    setStage('scanning');
+    void runBiometricCycle();
+  };
 
   // Reset state when modal is hidden.
   useEffect(() => {
@@ -130,7 +140,7 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
       ranRef.current = false;
       // Defer state resets to avoid synchronous setState in effect body.
       requestAnimationFrame(() => {
-        setStage('scanning');
+        setStage(INITIAL_STAGE);
         setResult(null);
         setStatusSteps(INITIAL_STEPS);
       });
@@ -183,6 +193,27 @@ export default function BiometricChallengeModal({ visible, actionLabel, draft, o
                   <Ionicons name="lock-closed-outline" size={18} color="#778087" />
                   <Text style={styles.actionText}>{actionLabel}</Text>
                 </View>
+
+                {/* Web: explicit confirmation instead of a hardware prompt */}
+                {stage === 'confirm' && (
+                  <View style={styles.scanContainer}>
+                    <View style={styles.scanHalo}>
+                      <View style={styles.scanCircle}>
+                        <Ionicons name="scan" size={48} color="#e52032" />
+                      </View>
+                    </View>
+                    <Text style={styles.scanTitle}>Confirm it&apos;s you</Text>
+                    <Text style={styles.scanSubtitle}>This browser has no Face ID, so confirm here to sign this exact request with the demo key.</Text>
+                    <Pressable onPress={confirmOnWeb} accessibilityRole="button" accessibilityLabel="Confirm and sign"
+                      style={({ pressed }) => [styles.confirmButton, pressed && styles.confirmPressed]}>
+                      <Ionicons name="finger-print-outline" size={17} color="#ffffff" />
+                      <Text style={styles.confirmText}>Confirm & sign</Text>
+                    </Pressable>
+                    <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Cancel verification" style={styles.cancelLink}>
+                      <Text style={styles.cancelText}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                )}
 
                 {/* Face ID animation */}
                 {stage === 'scanning' && (
@@ -296,6 +327,11 @@ const styles = StyleSheet.create({
   scanCircle: { height: 80, width: 80, borderRadius: 40, backgroundColor: '#ffffff', justifyContent: 'center', alignItems: 'center', shadowColor: '#e52032', shadowOpacity: 0.15, shadowRadius: 12, elevation: 6 },
   scanTitle: { fontSize: 17, fontWeight: '700', color: '#1c2930', marginBottom: 6 },
   scanSubtitle: { fontSize: 12, color: '#7b858d', textAlign: 'center', lineHeight: 18, paddingHorizontal: 20 },
+  confirmButton: { marginTop: 18, backgroundColor: '#e52032', borderRadius: 12, minHeight: 46, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  confirmPressed: { opacity: 0.85 },
+  confirmText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
+  cancelLink: { paddingTop: 12, paddingHorizontal: 12 },
+  cancelText: { fontSize: 12, fontWeight: '600', color: '#727e87' },
   successHalo: { height: 120, width: 120, borderRadius: 60, backgroundColor: '#edf7f1', justifyContent: 'center', alignItems: 'center', marginBottom: 18 },
   successCircle: { height: 80, width: 80, borderRadius: 40, backgroundColor: '#28886a', justifyContent: 'center', alignItems: 'center' },
   successTitle: { fontSize: 17, fontWeight: '700', color: '#1c2930', marginBottom: 6 },

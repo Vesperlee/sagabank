@@ -217,12 +217,13 @@ test('transfer schema rejects unknown fields', () => {
   assert.equal(result.success, false);
 });
 
-test('VALID_TOOL_NAMES contains exactly the 6 expected tools', () => {
+test('VALID_TOOL_NAMES contains exactly the 7 expected tools', () => {
   assert.deepEqual([...VALID_TOOL_NAMES], [
     'open_page',
     'prepare_transfer',
     'prepare_recurring_transfer',
     'prepare_card_change',
+    'prepare_stock_order',
     'update_savings_goal',
     'summarize_notifications',
   ]);

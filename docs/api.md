@@ -96,6 +96,28 @@ Failures are `{ ok: false, reason: GatewayFailure }`. Status codes:
 `500` for `internal_error`, and `403` for everything else (`signature_invalid`, `draft_mismatch`,
 `challenge_expired`, `receipt_already_used`, …). Identifiers must match `^[A-Za-z0-9_-]{1,64}$`.
 
+## Market (simulated US stocks)
+
+Both routes need a session. The market lists 10 fictional companies (`src/server/market/simulated.ts`);
+prices are deterministic, move only during US trading hours, and the USD/SGD rate is a demo rate.
+
+### `GET /api/market/stocks` (`src/server/market/http.ts`)
+Returns `{ ok: true, status, fxRateMicros, simulated: true, stocks }`:
+- `status` is `{ open: true, closesAt }` or `{ open: false, opensAt, message }`; the message gives the
+  reopening time in New York and Singapore time;
+- each stock has `symbol`, `name`, `sector`, `priceUsdCents`, `changeBps` (since the session opened) and a
+  12-point `sparkline`.
+
+### `POST /api/market/quote`
+`{ symbol }` → `{ ok: true, quote: { symbol, priceUsdCents, fxRateMicros, issuedAt, expiresAt, token } }`.
+The quote is valid for 2 minutes and is what the user signs (see
+[critical-actions.md](critical-actions.md#stock-orders-whats-different)). Statuses: `409 market_closed`
+(with `error` giving the reopening time), `404 unknown_symbol`, `503 quote_unavailable`
+(`QUOTE_SIGNING_SECRET` missing).
+
+The biometric gateway can also refuse stock orders with `quote_invalid`, `quote_expired` or
+`market_closed` (403).
+
 ## Voice
 
 Speech is streamed through Tencent TRTC (speech-to-text) on every platform, and spoken replies come
@@ -123,6 +145,7 @@ Both return `410` asking old clients to update.
 | `TENCENT_SDK_APP_ID`, `TENCENT_SECRET_ID`, `TENCENT_SECRET_KEY` (or `TENCENT_CLOUD_SECRET_KEY`), `TENCENT_REGION`, `TENCENT_TTS_VOICE_TYPE` | Voice routes (`src/server/tencentSig.ts`) |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BIOMETRIC_STORE` | Gateway storage (`selectStores`) |
 | `DEMO_MOCK_BIOMETRIC` | Allows the WebCrypto mock signer |
+| `QUOTE_SIGNING_SECRET` | Signs stock quotes (≥ 32 random characters). Without it, quotes and stock orders are refused |
 | `BIOMETRIC_KEYSTORE_PATH`, `BIOMETRIC_AUDIT_PATH` | Local (non-Redis) gateway storage |
 
 Client-side: `EXPO_PUBLIC_API_BASE_URL` (`src/lib/apiBase.ts`) is inlined at build time

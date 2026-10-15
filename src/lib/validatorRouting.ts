@@ -17,7 +17,7 @@
 
 import { isAgentAction, type AgentAction, type CriticalAction } from './agent';
 
-export const CRITICAL_ACTION_TYPES = ['prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change'] as const;
+export const CRITICAL_ACTION_TYPES = ['prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change', 'prepare_stock_order'] as const;
 
 export type ReplyRoute =
   | 'out_of_scope'

@@ -38,6 +38,7 @@ export type GatewayFailure =
   | 'unknown_challenge' | 'challenge_already_used' | 'challenge_expired' | 'challenge_device_mismatch'
   | 'draft_mismatch' | 'signature_invalid'
   | 'unknown_receipt' | 'receipt_already_used' | 'receipt_expired' | 'receipt_device_mismatch'
+  | 'quote_invalid' | 'quote_expired' | 'market_closed'
   | 'store_unavailable'
   | 'internal_error';
 
@@ -49,6 +50,12 @@ export type GatewayOptions = {
   allowMock?: boolean;
   /** Accept 'simulated' (Node test) keys.  Tests only; never enabled by the HTTP routes. */
   allowSimulated?: boolean;
+  /**
+   * Extra business check for a draft, run before a challenge is issued and
+   * again before a receipt is redeemed (e.g. a stock order's signed quote and
+   * market hours).  Returns a failure to refuse, or null.
+   */
+  checkDraft?: (draft: GatewayDraft, phase: 'challenge' | 'redeem', now: number) => GatewayFailure | null;
   now?: () => number;
   challengeTtlMs?: number;
   receiptTtlMs?: number;
@@ -180,6 +187,8 @@ export function createBiometricGateway(options: GatewayOptions) {
     if (userId === 'invalid' || deviceId === 'invalid') return fail('invalid_request');
     if (!isGatewayDraft(req.draft)) return fail('invalid_draft');
     const hash = draftHash(req.draft);
+    const refused = options.checkDraft?.(req.draft, 'challenge', now());
+    if (refused) return fail(refused, hash);
     try {
       const active = await activeKey(userId, deviceId);
       if (!active.ok) return fail(active.reason, hash);
@@ -255,6 +264,8 @@ export function createBiometricGateway(options: GatewayOptions) {
       if (receipt.userId !== userId || receipt.deviceId !== deviceId) return fail('receipt_device_mismatch');
       if (now() >= receipt.expiresAt) return fail('receipt_expired');
       if (!isGatewayDraft(req.draft) || draftHash(req.draft) !== receipt.draftHash) return fail('draft_mismatch');
+      const refused = options.checkDraft?.(req.draft, 'redeem', now());
+      if (refused) return fail(refused);
       await auditSuccess({ event: 'redeem', userId, deviceId, draftHash: auditHash, result: 'success', failureReason: null });
       return { ok: true };
     } catch (err) {

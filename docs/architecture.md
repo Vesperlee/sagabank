@@ -17,8 +17,8 @@ and as an Android/iOS app. The same project also contains the backend: Expo Rout
 │  /api/auth/*         password / fingerprint login, sessions   (src/server/auth/)
 │  /api/biometric/*    device-key enrollment                     (src/server/biometric/)
 │  /api/gateway/*      challenge → signed execute → receipt → redeem
-│  /api/transcribe     speech → text            /api/tts   text → speech
-│  /api/trtc-sig       short-lived Tencent ASR credentials
+│  /api/market/*       simulated US stocks: snapshot + signed quotes  (src/server/market/)
+│  /api/trtc-session   live speech (Tencent TRTC)   /api/tts   spoken replies (Deepgram)
 └───────┬──────────────────────┬──────────────────────────┬──────────────────────┘
         │                      │                          │
    NanoGPT API           Upstash Redis              Tencent Cloud
@@ -47,7 +47,7 @@ the route. `/login` renders `LoginScreen`.
 
 | State | Location | Survives restart? |
 |---|---|---|
-| Balance, transactions, card frozen, savings goal, notifications, recurring transfers | `BankProvider` (React state in the client) | No: resets to demo data |
+| Balance, transactions, card frozen, savings goal, notifications, recurring transfers, stock holdings | `BankProvider` (React state in the client) | No: resets to demo data (holdings reset with the cash, so a restart can't keep both) |
 | Pending approval request | `createApprovalController` (`src/lib/approval.ts`) inside `BankProvider` | No |
 | Chat history | `ChatProvider` | No |
 | Session token | `localStorage` on web (see [known issues](known-issues.md) for native) | Web only |

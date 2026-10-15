@@ -386,6 +386,8 @@ export interface AbnormalTransferContext {
   frequencyThreshold?: number;
   /** Proportion of balance that triggers a denial (default: 0.5 = 50%). */
   proportionThreshold?: number;
+  /** SGD cost of a stock buy (the draft holds shares, not money). */
+  stockOrderCostCents?: number;
 }
 
 export interface AbnormalTransferResult {
@@ -464,6 +466,30 @@ export function checkAbnormalTransfer(
           `(threshold: ${(proportionThreshold * 100).toFixed(0)}%). For your security, recurring transfers exceeding ${(proportionThreshold * 100).toFixed(0)}% of your balance per cycle require additional verification. ` +
           `Please call our customer service team at 1800-555-0182 to set up this recurring transfer with a representative.`;
       }
+    }
+  }
+
+  // Stock buys move money out like a transfer: same frequency and proportion rules.
+  if (draft.intentType === 'prepare_stock_order' && draft.stockOrder?.side === 'buy' && ctx.stockOrderCostCents !== undefined) {
+    const amount = ctx.stockOrderCostCents;
+    const windowMs = ctx.frequencyWindowMs ?? 10 * 60 * 1000;
+    const maxInWindow = ctx.frequencyThreshold ?? 3;
+    const now = Date.now();
+    const recentCount = ctx.recentTransfers.filter(t => now - t.timestamp < windowMs).length;
+    if (recentCount >= maxInWindow) {
+      reasons.push(
+        `Abnormal frequency: ${recentCount} payments in the last ${windowMs / 60000} minutes. ` +
+        `This exceeds the limit of ${maxInWindow} per ${windowMs / 60000} minutes.`,
+      );
+    }
+    const proportionThreshold = ctx.proportionThreshold ?? 0.5;
+    if (ctx.balanceCents > 0 && amount / ctx.balanceCents > proportionThreshold) {
+      const proportion = amount / ctx.balanceCents;
+      deny = true;
+      denyReason =
+        `This stock purchase of SGD ${(amount / 100).toFixed(2)} represents ${(proportion * 100).toFixed(0)}% of your current balance of SGD ${(ctx.balanceCents / 100).toFixed(2)} ` +
+        `(threshold: ${(proportionThreshold * 100).toFixed(0)}%). For your security, purchases exceeding ${(proportionThreshold * 100).toFixed(0)}% of your balance require additional verification. ` +
+        `Please call our customer service team at 1800-555-0182 to place this order with a representative.`;
     }
   }
 

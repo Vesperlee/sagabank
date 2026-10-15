@@ -1,6 +1,27 @@
 import { isAgentAction, type CriticalAction } from './agent';
 import { formatMoney, validateRecurringTransfer, validateTransfer, type RecurrenceType, type RecurringTransferPayload, type TransferPayload } from './banking';
 import type { GatewayReceipt } from './biometric/protocol';
+import { formatShares, isStockOrderPayload, sgdCentsForShares, type StockOrderPayload } from './market';
+
+/**
+ * Why a stock order cannot go ahead right now (balance for a buy, holdings for
+ * a sell), or null.  Used when proposing, approving and committing.
+ */
+export function stockOrderProblem(order: unknown, balanceCents: number, heldUnits: number): string | null {
+  if (!isStockOrderPayload(order)) return 'This stock order is invalid.';
+  if (order.side === 'buy') {
+    const cost = sgdCentsForShares(order.priceUsdCents, order.shareUnits, order.fxRateMicros);
+    return cost > balanceCents ? 'This purchase is more than your available balance.' : null;
+  }
+  return order.shareUnits > heldUnits ? `You hold ${formatShares(heldUnits)} ${order.symbol} shares, which is fewer than this sale.` : null;
+}
+
+function describeStockOrder(order: StockOrderPayload): string {
+  const sgd = formatMoney(sgdCentsForShares(order.priceUsdCents, order.shareUnits, order.fxRateMicros));
+  return order.side === 'buy'
+    ? `Bought ${formatShares(order.shareUnits)} ${order.symbol} shares for SGD ${sgd}.`
+    : `Sold ${formatShares(order.shareUnits)} ${order.symbol} shares for SGD ${sgd}.`;
+}
 
 export const APPROVAL_LIFETIME_MS = 5 * 60 * 1000;
 
@@ -47,6 +68,8 @@ export function validateRecurringTransferPayload(value: unknown, balanceCents: n
 
 type ApprovalDependencies = {
   getBalanceCents: () => number;
+  /** Shares (in share units) currently held of a symbol; needed to check sells. */
+  getHoldingUnits?: (symbol: string) => number;
   /**
    * The app's single ledger function (BankContext.commitWithReceipt).  It
    * redeems the server-issued receipt for exactly this action and only then
@@ -87,7 +110,7 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
   const unavailable = (id: string) => result(id, 'failed', 'This request is no longer awaiting approval. Nothing was changed.');
 
   const propose = (value: unknown): PendingAction | null => {
-    if (!isAgentAction(value) || (value.type !== 'prepare_transfer' && value.type !== 'prepare_recurring_transfer' && value.type !== 'prepare_card_change')) return null;
+    if (!isAgentAction(value) || (value.type !== 'prepare_transfer' && value.type !== 'prepare_recurring_transfer' && value.type !== 'prepare_card_change' && value.type !== 'prepare_stock_order')) return null;
     let action: CriticalAction;
     if (value.type === 'prepare_transfer') {
       const transfer = validateTransferPayload(value.transfer, dependencies.getBalanceCents());
@@ -103,6 +126,10 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
         return null;
       }
       action = Object.freeze({ type: 'prepare_recurring_transfer', transfer: Object.freeze(transfer) });
+    } else if (value.type === 'prepare_stock_order') {
+      const held = dependencies.getHoldingUnits?.(value.order.symbol) ?? 0;
+      if (stockOrderProblem(value.order, dependencies.getBalanceCents(), held)) return null;
+      action = Object.freeze({ type: 'prepare_stock_order', order: Object.freeze({ ...value.order }) });
     } else {
       action = Object.freeze({ type: 'prepare_card_change', frozen: value.frozen });
     }
@@ -153,6 +180,16 @@ export function createApprovalController(dependencies: ApprovalDependencies) {
           lastResult = result(id, 'failed', 'Recurring transfer not completed. The details, balance or verification changed. Prepare a new request.');
         } else {
           lastResult = result(id, 'completed', `Recurring transfer set up: SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient} (account ${transfer.account}), ${transfer.recurrence} starting ${transfer.nextDate}.`);
+        }
+      } else if (snapshot.action.type === 'prepare_stock_order') {
+        const order = snapshot.action.order;
+        const problem = stockOrderProblem(order, dependencies.getBalanceCents(), dependencies.getHoldingUnits?.(order.symbol) ?? 0);
+        if (problem) {
+          lastResult = result(id, 'failed', `Order not completed. ${problem} Nothing was bought or sold.`);
+        } else if (!(await dependencies.commit(snapshot.action, receipt))) {
+          lastResult = result(id, 'failed', 'Order not completed. The market closed, the price expired or verification failed. Nothing was bought or sold.');
+        } else {
+          lastResult = result(id, 'completed', `Demo order completed. ${describeStockOrder(order)}`);
         }
       } else if (snapshot.action.type === 'prepare_card_change') {
         const frozen = snapshot.action.frozen;

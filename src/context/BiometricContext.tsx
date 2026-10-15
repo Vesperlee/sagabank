@@ -7,6 +7,7 @@ import {
   describeGatewayFailure, enrollDevice, executeSigned, getBiometricConfig, isReceipt, requestChallenge,
 } from '../lib/biometric/gatewayClient';
 import { useAuth } from './AuthContext';
+import { promptDeviceBiometric } from '../lib/biometric/localPrompt';
 
 /**
  * Biometric transaction signing.
@@ -152,30 +153,12 @@ export function BiometricProvider({ children }: { children: React.ReactNode }) {
  * web simulation by showing a Face ID UI that the user must interact with
  * before this function is called.
  */
-async function scanFaceId(actionLabel: string): Promise<boolean> {
-  // Try to use expo-local-authentication (native only).
-  // We use a dynamic import so the web build doesn't fail if the package
-  // is not installed.
-  try {
-    const LocalAuthentication = await import('expo-local-authentication' as string).catch(() => null);
-    if (LocalAuthentication && typeof LocalAuthentication.authenticateAsync === 'function') {
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: `Verify your Face ID to ${actionLabel}`,
-        cancelLabel: 'Cancel',
-        fallbackLabel: 'Use Passcode',
-        disableDeviceFallback: false,
-      });
-      return result.success === true;
-    }
-  } catch {
-    // Package not available (web) — fall through to web simulation.
-  }
-
-  // On web, the BiometricChallengeModal handles the UI interaction before
-  // calling `authenticate`.  If we reach here without the modal having set
-  // the result, default to `true` (the modal gates the actual call).
-  // The modal will have already collected the user's confirmation.
-  return true;
+/**
+ * Native: the system Face ID prompt, failing closed.  Web: the modal's
+ * explicit "Confirm & sign" tap is the gate (see promptDeviceBiometric).
+ */
+function scanFaceId(actionLabel: string): Promise<boolean> {
+  return promptDeviceBiometric(`Verify your Face ID to ${actionLabel}`);
 }
 
 export function useBiometric() {

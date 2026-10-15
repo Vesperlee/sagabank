@@ -11,6 +11,7 @@ export const INTENT_TYPES = [
   'prepare_transfer',
   'prepare_recurring_transfer',
   'prepare_card_change',
+  'prepare_stock_order',
   'update_savings_goal',
   'open_page',
   'no_action',
@@ -43,11 +44,20 @@ export interface OpenPageFields {
   page: string;
 }
 
+/** A stock order as the user expressed it: money (SGD/USD) or a number of shares. */
+export interface StockOrderFields {
+  side: 'buy' | 'sell';
+  symbol: string;
+  amount: string;
+  amountType: 'sgd' | 'usd' | 'shares';
+}
+
 export interface ValidatorInterpretation {
   intentType: IntentType;
   transfer?: TransferFields;
   recurringTransfer?: RecurringTransferFields;
   cardChange?: CardChangeFields;
+  stockOrder?: StockOrderFields;
   savingsGoal?: SavingsGoalFields;
   openPage?: OpenPageFields;
   injectionDetected?: boolean;
@@ -81,6 +91,13 @@ export const cardChangeFieldsSchema = z.object({
   frozen: z.boolean(),
 }).strict();
 
+export const stockOrderFieldsSchema = z.object({
+  side: z.enum(['buy', 'sell']),
+  symbol: z.string().regex(/^[A-Za-z]{1,5}$/),
+  amount: z.string().regex(/^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/),
+  amountType: z.enum(['sgd', 'usd', 'shares']),
+}).strict();
+
 export const savingsGoalFieldsSchema = z.object({
   name: z.string().max(60),
   targetCents: z.number().int(),
@@ -89,7 +106,7 @@ export const savingsGoalFieldsSchema = z.object({
 export const openPageFieldsSchema = z.object({
   page: z.enum([
     'overview', 'activity', 'cards', 'transfer',
-    'notifications', 'account', 'help', 'preferences', 'savings',
+    'notifications', 'account', 'help', 'preferences', 'savings', 'recurring', 'invest',
   ]),
 }).strict();
 
@@ -101,6 +118,7 @@ const interpretationShape = z.object({
   transfer: transferFieldsSchema.optional(),
   recurringTransfer: recurringTransferFieldsSchema.optional(),
   cardChange: cardChangeFieldsSchema.optional(),
+  stockOrder: stockOrderFieldsSchema.optional(),
   savingsGoal: savingsGoalFieldsSchema.optional(),
   openPage: openPageFieldsSchema.optional(),
   injectionDetected: z.boolean().optional(),
@@ -111,6 +129,7 @@ const REQUIRED_DETAIL = {
   prepare_transfer: 'transfer',
   prepare_recurring_transfer: 'recurringTransfer',
   prepare_card_change: 'cardChange',
+  prepare_stock_order: 'stockOrder',
   update_savings_goal: 'savingsGoal',
   open_page: 'openPage',
 } as const;

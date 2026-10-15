@@ -21,6 +21,7 @@ import {
 } from '../lib/auth/authClient';
 import { setSessionToken, setUnauthorizedHandler } from '../lib/auth/sessionToken';
 import { createWebCryptoMockSigner } from '../lib/biometric/webCryptoMockSigner';
+import { promptDeviceBiometric } from '../lib/biometric/localPrompt';
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated' | 'frozen';
 
@@ -53,21 +54,9 @@ const AuthContext = createContext<AuthState | null>(null);
 
 // ── Fingerprint scanner (expo-local-authentication) ────────────────────────
 
-async function scanFingerprint(promptMessage: string): Promise<boolean> {
-  try {
-    const LocalAuthentication = await import('expo-local-authentication' as string).catch(() => null);
-    if (LocalAuthentication && typeof LocalAuthentication.authenticateAsync === 'function') {
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage,
-        cancelLabel: 'Cancel',
-        fallbackLabel: 'Use Password',
-        disableDeviceFallback: false,
-      });
-      return result.success === true;
-    }
-  } catch { /* not available on web */ }
-  // On web, return true — the UI handles the interaction gate.
-  return true;
+/** Native: the system fingerprint prompt, failing closed.  Web: the user's tap on the button is the gate. */
+function scanFingerprint(promptMessage: string): Promise<boolean> {
+  return promptDeviceBiometric(promptMessage, 'Use Password');
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {

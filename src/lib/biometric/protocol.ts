@@ -51,6 +51,8 @@
  *     against this format with a real fingerprint before relying on it.
  */
 
+import { isStockOrderPayload, type StockOrderPayload } from '../market';
+
 export const PROTOCOL_VERSION = 1;
 export const CHALLENGE_PURPOSE = 'digibank-tx';
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
@@ -74,6 +76,7 @@ export type GatewayDraft =
   | { type: 'prepare_transfer'; transfer: { recipient: string; account: string; amountCents: number; note: string } }
   | { type: 'prepare_recurring_transfer'; transfer: { recipient: string; account: string; amountCents: number; note: string; recurrence: string; nextDate: string } }
   | { type: 'prepare_card_change'; frozen: boolean }
+  | { type: 'prepare_stock_order'; order: StockOrderPayload }
   | { type: 'reset_demo' };
 
 /** Issued by the server only after a signature verifies.  Single-use, short-lived. */
@@ -122,6 +125,7 @@ export function isGatewayDraft(value: unknown): value is GatewayDraft {
   const v = value as Record<string, unknown>;
   if (v.type === 'reset_demo') return hasExactKeys(v, ['type']);
   if (v.type === 'prepare_card_change') return hasExactKeys(v, ['type', 'frozen']) && typeof v.frozen === 'boolean';
+  if (v.type === 'prepare_stock_order') return hasExactKeys(v, ['type', 'order']) && isStockOrderPayload(v.order);
   // Regular transfer
   if (v.type === 'prepare_transfer') {
     if (!hasExactKeys(v, ['type', 'transfer'])) return false;
