@@ -224,7 +224,7 @@ function InvestSession({ visible, onClose }: Props) {
                 <View style={styles.quoteCard}>
                   <Text style={styles.rowTitle}>{stock.name}</Text>
                   <Text style={styles.bigPrice}>USD {formatMoney(stock.priceUsdCents)}</Text>
-                  <Text style={styles.muted}>≈ SGD {formatMoney(sgdCentsForShares(stock.priceUsdCents, 10_000, market.fxRateMicros))} per share · {pct(stock.changeBps)} today</Text>
+                  <Text style={styles.muted}>≈ SGD {formatMoney(sgdCentsForShares(stock.priceUsdCents, 10_000, market.fxRateMicros))} per share · {pct(stock.changeBps)} {market.status.open ? 'today' : 'in the last session'}</Text>
                   <Sparkline points={stock.sparkline} up={stock.changeBps >= 0} large />
                   <Text style={styles.muted}>You hold {formatShares(heldUnits)} shares · Available SGD {formatMoney(bank.balanceCents)}</Text>
                 </View>

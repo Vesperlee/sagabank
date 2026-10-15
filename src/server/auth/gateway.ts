@@ -19,8 +19,9 @@
  * critical action (transfer, card change) is signed under the SAME identity
  * that was verified at login.
  */
-import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { SIGNATURE_ALGORITHMS } from '../../lib/biometric/protocol';
+import { createPublicKey, randomBytes } from 'node:crypto';
+import { verifySignatureWebCrypto } from '../signatureVerify';
+import { SIGNATURE_ALGORITHMS, type SignatureAlgorithm } from '../../lib/biometric/protocol';
 import {
   DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, generateVerificationCode, hashPassword, safeEqual,
   MAX_VERIFICATION_ATTEMPTS, VERIFICATION_CODE_TTL_MS,
@@ -155,25 +156,12 @@ export class AuthGateway {
       return this.recordFailure(user, 'biometric_verification_failed');
     }
 
-    // Verify the signature against the enrolled public key
-    let verified = false;
-    try {
-      const spkiDer = Buffer.from(user.biometricPublicKey, 'base64');
-      const publicKey = createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
-
-      const challengeBytes = Buffer.from(challenge, 'utf8');
-      const sigBytes = Buffer.from(signature, 'base64');
-
-      if (algorithm === 'ecdsa-p256-sha256') {
-        verified = verify(null, challengeBytes, publicKey as KeyObject, sigBytes);
-      } else if (algorithm === 'rsa-pkcs1-sha256') {
-        verified = verify('RSA-SHA256', challengeBytes, publicKey as KeyObject, sigBytes);
-      } else {
-        return { ok: false, reason: 'biometric_verification_failed' };
-      }
-    } catch {
-      verified = false;
+    // Verify the signature against the enrolled public key, with the enrolled
+    // algorithm (Web Crypto, not node:crypto's verify(): see ../signatureVerify.ts).
+    if (algorithm !== user.biometricAlgorithm || !(SIGNATURE_ALGORITHMS as readonly string[]).includes(algorithm)) {
+      return { ok: false, reason: 'biometric_verification_failed' };
     }
+    const verified = await verifySignatureWebCrypto(user.biometricPublicKey, algorithm as SignatureAlgorithm, challenge, signature);
     if (!verified) return this.recordFailure(user, 'biometric_verification_failed');
 
     // Success: reset rate limiter, issue session

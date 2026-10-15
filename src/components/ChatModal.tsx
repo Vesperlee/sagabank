@@ -467,7 +467,7 @@ export default function ChatModal({
                 {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
-                  <Text style={styles.demoNoteText}>Tencent processes voice and spoken replies. NanoGPT processes chat and demo account context. Live voice sends each completed sentence automatically; transfers and card changes need separate approval.</Text>
+                  <Text style={styles.demoNoteText}>Tencent turns your voice into text and Deepgram reads replies aloud. NanoGPT processes chat and demo account context. Live voice sends each completed sentence automatically; transfers, recurring transfers, card changes and stock orders need separate approval.</Text>
                 </View>
               </View>
             </SafeAreaView>

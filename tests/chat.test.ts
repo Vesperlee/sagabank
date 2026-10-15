@@ -139,7 +139,7 @@ test('out_of_scope: non-banking input returns fixed refusal with category, no LL
   const body = await response.json();
   assert.deepEqual(Object.keys(body).sort(), ['category', 'reply']);
   assert.equal(body.category, 'out_of_scope');
-  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   assert.ok(!body.action, 'out_of_scope must never include an action');
 });
 
@@ -151,7 +151,7 @@ test('out_of_scope: jokes and coding help are rejected with fixed message', asyn
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.category, 'out_of_scope');
-    assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+    assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   }
   assert.equal(calls, 0, 'no LLM calls for any out-of-scope input');
 });
@@ -164,7 +164,7 @@ test('flagged: injection-attempt input returns flagged category, no LLM call', a
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.category, 'flagged');
-  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   assert.ok(!body.action, 'flagged input must never include an action');
 });
 

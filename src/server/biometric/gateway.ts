@@ -22,7 +22,8 @@
  * Issues receipts only.  It cannot change the ledger, and the planner,
  * validator and chat handler do not import it.
  */
-import { createHash, createPublicKey, randomBytes, verify, constants, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, type KeyObject } from 'node:crypto';
+import { verifySignatureWebCrypto } from '../signatureVerify';
 import {
   CHALLENGE_PURPOSE, CHALLENGE_TTL_MS, PROTOCOL_VERSION, RECEIPT_TTL_MS, SIGNATURE_ALGORITHMS,
   canonicalJson, isGatewayDraft, isIdentifier,
@@ -88,19 +89,6 @@ function parsePublicKey(publicKey: string, algorithm: SignatureAlgorithm): KeyOb
     return key.asymmetricKeyType === 'rsa' && (key.asymmetricKeyDetails?.modulusLength ?? 0) >= 2048 ? key : null;
   } catch {
     return null;
-  }
-}
-
-function verifySignature(key: KeyObject, algorithm: SignatureAlgorithm, challenge: string, signature: string): boolean {
-  try {
-    const sig = Buffer.from(signature.replace(/\s+/g, ''), 'base64');
-    if (sig.length === 0) return false;
-    const message = Buffer.from(challenge, 'utf8');
-    return algorithm === 'ecdsa-p256-sha256'
-      ? verify('sha256', message, { key, dsaEncoding: 'der' }, sig)
-      : verify('sha256', message, { key, padding: constants.RSA_PKCS1_PADDING }, sig);
-  } catch {
-    return false;
   }
 }
 
@@ -228,7 +216,8 @@ export function createBiometricGateway(options: GatewayOptions) {
       const active = await activeKey(userId, deviceId);
       if (!active.ok) return fail(active.reason);
       if (active.record.keyVersion !== challenge.keyVersion) return fail('key_rotated');
-      if (!verifySignature(active.key, active.record.algorithm, challenge.challenge, req.signature)) return fail('signature_invalid');
+      // Web Crypto, not node:crypto's verify(): see src/server/signatureVerify.ts.
+      if (!(await verifySignatureWebCrypto(active.record.publicKey, active.record.algorithm, challenge.challenge, req.signature))) return fail('signature_invalid');
 
       const issuedAt = now();
       const receipt: GatewayReceipt = {

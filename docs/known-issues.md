@@ -5,7 +5,7 @@ Already fixed since that review: the failing typecheck, lint and tests; unauthen
 enrollment; replayable login challenges; unauthenticated gateway enroll/revoke; open paid
 endpoints; in-memory auth sessions; `verifySession` returning the user ID as the display name;
 biometric prompts failing open (web now needs an explicit "Confirm & sign" tap; native fails closed); follow-up chat answers refused as out of scope; the validator seeing only the newest message; and
-neither model knowing today's date; and recurring transfers from chat always being asked to restate (#27).
+neither model knowing today's date; recurring transfers from chat always being asked to restate (#27); and every Face ID signature failing on the live site (node:crypto verify() on Cloudflare Workers, now Web Crypto).
 
 ## Security
 
@@ -18,6 +18,7 @@ neither model knowing today's date; and recurring transfers from chat always bei
 
 | # | Issue | Where |
 |---|---|---|
+| 28 | A new device key is enrolled on every page load (the device ID is not persisted), so `dcta:device:<user>:*` keys pile up in Redis | `newDeviceId()` in `BiometricContext.tsx` |
 | 7 | Fingerprint login always fails: a new key pair is generated on every login, so the signature never matches the enrolled key | `AuthContext.loginWithFingerprint` / `enrollBiometric` |
 | 11 | The recurring form's default start date uses UTC, so before 08:00 SGT it pre-fills yesterday and then rejects it | `todayISO()` in `RecurringTransferModal.tsx` |
 | 12 | Recurring transfers never recur: the first payment is taken immediately (even for a future start date), and nothing schedules later ones | `commitWithReceipt`; `computeNextRecurrenceDate` is unused |
