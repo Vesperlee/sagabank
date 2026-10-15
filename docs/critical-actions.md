@@ -7,6 +7,7 @@ A **critical action** changes money or card state:
 | `prepare_transfer` | `{ recipient, account, amountCents, note }` |
 | `prepare_recurring_transfer` | transfer fields + `recurrence` (`weekly` / `biweekly` / `monthly`) + `nextDate` (`YYYY-MM-DD`) |
 | `prepare_card_change` | `{ frozen: boolean }` |
+| `prepare_stock_order` | `{ side, symbol, shareUnits, priceUsdCents, fxRateMicros, quoteExpiresAt, quote }`: a buy or sell at a server-signed price (see below) |
 | `reset_demo` | none (gateway-only; resets the demo account) |
 
 The list lives in `CRITICAL_ACTION_TYPES` (`src/lib/validatorRouting.ts`) and in the
@@ -102,4 +103,24 @@ execute(challengeId, draft, signature) ──► take challenge (single use), ch
 4. re-checks the balance again (it may have changed while waiting), then applies the change.
 
 Only these components may call `useLedger()`: `ActionApprovalModal`, `TransferModal`,
-`RecurringTransferModal`, and `BankApp` (for reset).
+`RecurringTransferModal`, `InvestModal`, and `BankApp` (for reset).
+
+## Stock orders: what's different
+
+Stock orders follow the same four stages, with one addition: **the price is fixed by the server**.
+
+- **Signed quote.** `/api/market/quote` (or the chat planner) issues a quote with the symbol, USD price,
+  USD/SGD rate and a 2-minute expiry, signed with HMAC-SHA256 using `QUOTE_SIGNING_SECRET`
+  (`src/server/market/quotes.ts`). The order carries the token plus the same values for display.
+- **Checked twice by the gateway.** The `checkDraft` hook in `createBiometricGateway` runs
+  `checkStockOrder` before issuing the Face ID challenge and again at redeem. The token must be genuine
+  and match the order's symbol, price and rate. The quote must be unexpired (at redeem, up to the receipt
+  lifetime later), and the US market must be open (`src/server/market/hours.ts`). Failures are
+  `quote_invalid`, `quote_expired` or `market_closed`, and the ledger changes nothing.
+- **Sizing.** "SGD 200 of MRLN" becomes whole 1/10,000-share units, rounded down so the cost never exceeds
+  the amount entered (`src/lib/market.ts`, exact BigInt maths). The reviewer may re-size an order at the
+  *same* signed price, but may not switch it to another stock.
+- **Limits.** Buys can't exceed the balance and are subject to the same 50% denial and frequency freeze as
+  transfers. Sells can't exceed holdings; the ledger, approval controller and chat each check this.
+- **Market closed.** Orders are refused with the reopening time in New York and Singapore time. NYSE
+  holidays are listed through 2027; early 1 pm closes are treated as full days.

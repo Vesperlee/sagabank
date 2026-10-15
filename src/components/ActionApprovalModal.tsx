@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useBank, useLedger } from '../context/BankContext';
 import { formatMoney, RECURRENCE_LABELS } from '../lib/banking';
+import { formatFxRate, formatShares, sgdCentsForShares, usdCentsForShares } from '../lib/market';
 import type { ActionResult } from '../lib/approval';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import type { BiometricAuthResult } from '../context/BiometricContext';
@@ -42,6 +43,9 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
   const secondsLeft = request ? Math.max(0, Math.ceil((request.expiresAt - now) / 1000)) : 0;
   const transfer = request?.action.type === 'prepare_transfer' ? request.action.transfer : null;
   const recurringTransfer = request?.action.type === 'prepare_recurring_transfer' ? request.action.transfer : null;
+  const stockOrder = request?.action.type === 'prepare_stock_order' ? request.action.order : null;
+  const stockSgd = stockOrder ? sgdCentsForShares(stockOrder.priceUsdCents, stockOrder.shareUnits, stockOrder.fxRateMicros) : 0;
+  const priceSecondsLeft = stockOrder ? Math.max(0, Math.ceil((stockOrder.quoteExpiresAt - now) / 1000)) : 0;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
@@ -99,6 +103,19 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                     <Detail label="Fee" value="SGD 0.00" />
                     <Detail label="First payment" value={`SGD ${formatMoney(recurringTransfer.amountCents)}`} strong />
                   </View>
+                </> : stockOrder ? <>
+                  <Text style={styles.amountLabel}>DEMO STOCK ORDER · {stockOrder.side === 'buy' ? 'BUY' : 'SELL'}</Text>
+                  <Text style={styles.amount}>SGD {formatMoney(stockSgd)}</Text>
+                  <View style={styles.details}>
+                    <Detail label="Order" value={`${stockOrder.side === 'buy' ? 'Buy' : 'Sell'} ${formatShares(stockOrder.shareUnits)} ${stockOrder.symbol}`} strong />
+                    <Detail label="Price per share" value={`USD ${formatMoney(stockOrder.priceUsdCents)}`} />
+                    <Detail label="Order value" value={`USD ${formatMoney(usdCentsForShares(stockOrder.priceUsdCents, stockOrder.shareUnits))}`} />
+                    <Detail label="Exchange rate" value={`1 USD = ${formatFxRate(stockOrder.fxRateMicros)} SGD`} />
+                    <View style={styles.divider} />
+                    <Detail label="Fee" value="SGD 0.00" />
+                    <Detail label={stockOrder.side === 'buy' ? 'Total cost' : 'Total proceeds'} value={`SGD ${formatMoney(stockSgd)}`} strong />
+                    <Detail label="Price held" value={priceSecondsLeft > 0 ? `${priceSecondsLeft} s` : 'Expired: ask digi again or use Invest'} />
+                  </View>
                 </> : request?.action.type === 'prepare_card_change' ? <>
                   <Text style={styles.amountLabel}>DEMO CARD CHANGE</Text>
                   <Text style={styles.cardTitle}>{request.action.frozen ? 'Freeze card' : 'Unfreeze card'}</Text>
@@ -140,7 +157,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
       {/* ── Biometric challenge modal ── */}
       <BiometricChallengeModal
         visible={bioVisible}
-        actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : recurringTransfer ? `approve ${RECURRENCE_LABELS[recurringTransfer.recurrence].toLowerCase()} recurring transfer of SGD ${formatMoney(recurringTransfer.amountCents)} to ${recurringTransfer.recipient}` : 'approve card change'}
+        actionLabel={transfer ? `approve transfer of SGD ${formatMoney(transfer.amountCents)} to ${transfer.recipient}` : recurringTransfer ? `approve ${RECURRENCE_LABELS[recurringTransfer.recurrence].toLowerCase()} recurring transfer of SGD ${formatMoney(recurringTransfer.amountCents)} to ${recurringTransfer.recipient}` : stockOrder ? `${stockOrder.side} ${formatShares(stockOrder.shareUnits)} ${stockOrder.symbol} shares for SGD ${formatMoney(stockSgd)}` : 'approve card change'}
         draft={request?.action ?? null}
         onResult={(bioResult: BiometricAuthResult) => {
           setBioVisible(false);

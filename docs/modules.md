@@ -19,6 +19,7 @@ What each source file is for. Most files also have a header comment with more de
 | `LoginScreen.tsx` | Password and fingerprint login |
 | `TransferModal.tsx` | One-off transfer: form → review → biometric → `commitWithReceipt` → receipt |
 | `RecurringTransferModal.tsx` | Same flow for weekly / biweekly / monthly transfers, plus a list of existing schedules with a Cancel button |
+| `InvestModal.tsx` | Invest: market status, portfolio, fictional stock list, buy/sell in SGD, USD or shares with live conversion, signed-quote review with countdown, Face ID, `commitWithReceipt` |
 | `ActionApprovalModal.tsx` | The separate approval screen for chat-prepared critical actions. Shows the exact request, a countdown, and Approve / Reject |
 | `BiometricChallengeModal.tsx` | Face ID / fingerprint step. Calls `useBiometric().authenticate(label, draft)` and returns `{ success, reason, receipt }` |
 | `ChatModal.tsx` | "Ask digi" chat: sends history and demo context to `/api/chat`, renders replies, passes actions to `onAction`, and handles voice |
@@ -39,6 +40,8 @@ What each source file is for. Most files also have a header comment with more de
 
 | File | Purpose |
 |---|---|
+| `market.ts` | Stock order types (`StockOrderPayload`, `Holding`), strict validators, exact BigInt conversions (share units, USD cents, SGD cents, FX micros), share parsing/formatting |
+| `marketClient.ts` | `fetch` wrappers for `/api/market/stocks` and `/api/market/quote` |
 | `banking.ts` | Money helpers (`parseAmountToCents`, `formatMoney`), `validateTransfer`, `validateRecurringTransfer`, recurrence types and labels |
 | `agent.ts` | `AgentAction` union, `AGENT_PAGES`, `isAgentAction` (strict runtime check of every action shape) |
 | `approval.ts` | `createApprovalController`: holds the single pending request; `propose` / `approve` / `reject` / `expire`. Also has `validateTransferPayload` / `validateRecurringTransferPayload` |
@@ -76,7 +79,12 @@ What each source file is for. Most files also have a header comment with more de
 
 | File | Purpose |
 |---|---|
-| `chat.ts` | `/api/chat` handler: planner tools and system prompt, tool-call interpretation, validator orchestration, rate limit |
+| `chat.ts` | `/api/chat` handler: planner tools and system prompt, tool-call interpretation, validator orchestration (reviewer for transfers, recurring transfers, card changes and stock orders), rate limit |
+| `market/hours.ts` | US market hours in New York time, NYSE holidays through 2027, "closed, reopens at…" message |
+| `market/simulated.ts` | The 10 fictional companies, deterministic prices, demo USD/SGD rate, market snapshot |
+| `market/quotes.ts` | Signed quotes (`issueQuote`, `verifyQuote`) and `checkStockOrder`, used by the gateway before Face ID and at redeem |
+| `market/orders.ts` | Sizes a requested order at a quote and checks balance / holdings (shared by planner and reviewer) |
+| `market/http.ts` | `/api/market/stocks` and `/api/market/quote` handlers |
 | `validatorInterpret.ts` | Independent validator LLM call (sees only the user text) and error classification |
 | `validatorCompare.ts` | `checkAbnormalTransfer` (deterministic deny/freeze), `compareAndVerdict` (field-by-field comparison) |
 | `validatorSchemas.ts` | `ValidatorInterpretation` / `PlannerDraft` types and the zod schemas for validator output |

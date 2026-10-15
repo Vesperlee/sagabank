@@ -51,6 +51,14 @@ export const cardChangeArgsSchema = z.object({
   frozen: z.boolean(),
 }).strict();
 
+/** Stock order args — strict. Prices and limits are checked by the server, not here. */
+export const stockOrderArgsSchema = z.object({
+  side: z.enum(['buy', 'sell']),
+  symbol: z.string().regex(/^[A-Za-z]{1,5}$/, 'Symbol must be 1–5 letters'),
+  amount: z.string().regex(/^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/, 'Amount must be a decimal string'),
+  amountType: z.enum(['sgd', 'usd', 'shares']),
+}).strict();
+
 /** Savings goal args — strict. */
 export const savingsGoalArgsSchema = z.object({
   name: z.string().min(1).max(MAX_RECIPIENT_LENGTH),
@@ -73,6 +81,7 @@ export const VALID_TOOL_NAMES = [
   'prepare_transfer',
   'prepare_recurring_transfer',
   'prepare_card_change',
+  'prepare_stock_order',
   'update_savings_goal',
   'summarize_notifications',
 ] as const;
@@ -100,6 +109,7 @@ export type ValidatedOutput =
   | { tool: 'prepare_transfer'; transfer: ValidatedTransfer }
   | { tool: 'prepare_recurring_transfer'; transfer: ValidatedRecurringTransfer }
   | { tool: 'prepare_card_change'; frozen: boolean }
+  | { tool: 'prepare_stock_order'; side: 'buy' | 'sell'; symbol: string; amount: string; amountType: 'sgd' | 'usd' | 'shares' }
   | { tool: 'update_savings_goal'; name: string; targetCents: number }
   | { tool: 'summarize_notifications'; unreadOnly: boolean }
   | { tool: 'text_reply'; reply: string };
@@ -174,6 +184,11 @@ export function validateToolCall(toolName: string, args: unknown): ValidatedOutp
       const result = cardChangeArgsSchema.safeParse(args);
       if (!result.success) return null;
       return { tool: 'prepare_card_change', frozen: result.data.frozen };
+    }
+    case 'prepare_stock_order': {
+      const result = stockOrderArgsSchema.safeParse(args);
+      if (!result.success) return null;
+      return { tool: 'prepare_stock_order', ...result.data, symbol: result.data.symbol.toUpperCase() };
     }
     case 'update_savings_goal': {
       const result = savingsGoalArgsSchema.safeParse(args);

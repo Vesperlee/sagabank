@@ -1,8 +1,9 @@
 import type { RecurringTransferPayload, TransferPayload } from './banking';
 import { isSavingsGoalUpdate, type SavingsGoalUpdate } from './demoData';
+import { isStockOrderPayload, type StockOrderPayload } from './market';
 
 export const AGENT_PAGES = [
-  'overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings', 'recurring',
+  'overview', 'activity', 'cards', 'transfer', 'notifications', 'account', 'help', 'preferences', 'savings', 'recurring', 'invest',
 ] as const;
 
 export type AgentPage = typeof AGENT_PAGES[number];
@@ -13,9 +14,10 @@ export type AgentAction =
   | { type: 'update_savings_goal'; goal: SavingsGoalUpdate }
   | { type: 'prepare_transfer'; transfer: TransferPayload }
   | { type: 'prepare_recurring_transfer'; transfer: RecurringTransferPayload }
-  | { type: 'prepare_card_change'; frozen: boolean };
+  | { type: 'prepare_card_change'; frozen: boolean }
+  | { type: 'prepare_stock_order'; order: StockOrderPayload };
 
-export type CriticalAction = Extract<AgentAction, { type: 'prepare_transfer' | 'prepare_recurring_transfer' | 'prepare_card_change' }>;
+export type CriticalAction = Extract<AgentAction, { type: 'prepare_transfer' | 'prepare_recurring_transfer' | 'prepare_card_change' | 'prepare_stock_order' }>;
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -35,6 +37,9 @@ export function isAgentAction(value: unknown): value is AgentAction {
   }
   if (action.type === 'update_savings_goal') {
     return hasExactKeys(action, ['type', 'goal']) && isSavingsGoalUpdate(action.goal);
+  }
+  if (action.type === 'prepare_stock_order') {
+    return hasExactKeys(action, ['type', 'order']) && isStockOrderPayload(action.order);
   }
   // Regular transfer
   if (action.type === 'prepare_transfer') {

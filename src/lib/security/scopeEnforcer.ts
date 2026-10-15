@@ -57,6 +57,9 @@ const BANKING_KEYWORDS: readonly string[] = [
   'sign in', 'register', 'subscription', 'subscribe', 'approve',
   'approval', 'confirm', 'confirm transfer', 'reject',
 
+  // Investing (demo stock market)
+  'stock', 'shares', 'invest', 'portfolio', 'buy', 'sell', 'market', 'ticker',
+
   // Common banking actions
   'how much', 'how much do i have', 'what is my balance',
   'show me my', 'open my', 'go to',

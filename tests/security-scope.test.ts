@@ -112,7 +112,7 @@ test('out_of_scope message is fixed and hard-coded (not LLM-generated)', () => {
   const result = classifyScope('Tell me a joke', false);
   assert.equal(result.message, OUT_OF_SCOPE_MESSAGE);
   // Verify it's the expected fixed string
-  assert.equal(result.message, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+  assert.equal(result.message, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
 });
 
 test('"help" keyword → banking (help is a banking screen)', () => {

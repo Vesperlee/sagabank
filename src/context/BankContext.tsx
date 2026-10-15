@@ -18,13 +18,14 @@
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { CriticalAction } from '../lib/agent';
-import { createApprovalController, validateRecurringTransferPayload, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
+import { createApprovalController, stockOrderProblem, validateRecurringTransferPayload, validateTransferPayload, type ActionResult, type PendingAction } from '../lib/approval';
+import { formatShares, sgdCentsForShares, type Holding } from '../lib/market';
 import { isGatewayDraft, type GatewayDraft, type GatewayReceipt } from '../lib/biometric/protocol';
 import { isReceipt, redeemReceipt } from '../lib/biometric/gatewayClient';
 import { DEFAULT_SAVINGS_GOAL, INITIAL_NOTIFICATIONS, isSavingsGoalUpdate, type BankNotification, type SavingsGoal, type SavingsGoalUpdate } from '../lib/demoData';
 import type { RecurringTransferPayload } from '../lib/banking';
 
-export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline'; color: string; background: string };
+export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline' | 'trending-up-outline' | 'cash-outline'; color: string; background: string };
 export type RecentTransfer = { amountCents: number; timestamp: number };
 export type ScheduledRecurringTransfer = RecurringTransferPayload & { id: string; createdAt: number; active: boolean };
 const initialTransactions: Transaction[] = [
@@ -50,6 +51,8 @@ type BankState = {
   recentTransfers: RecentTransfer[];
   recurringTransfers: ScheduledRecurringTransfer[];
   cancelRecurringTransfer: (id: string) => boolean;
+  /** Demo stock holdings (reset with the balance when the app restarts). */
+  holdings: Holding[];
 };
 
 /** Ledger-changing operations.  Every one needs a gateway receipt. */
@@ -83,6 +86,11 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
   const [recentTransfers, setRecentTransfers] = useState<RecentTransfer[]>([]);
   const [recurringTransfers, setRecurringTransfers] = useState<ScheduledRecurringTransfer[]>([]);
   const recurringSeq = useRef(0);
+  // Holdings live in a ref (read synchronously by the ledger) mirrored to state for rendering.
+  const holdingsRef = useRef<Record<string, Holding>>({});
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const publishHoldings = () => setHoldings(Object.values(holdingsRef.current).sort((a, b) => a.symbol.localeCompare(b.symbol)));
+  const heldUnits = (symbol: string) => holdingsRef.current[symbol]?.shareUnits ?? 0;
   /**
    * ── THE ONLY FUNCTION THAT CHANGES BALANCE, HISTORY OR CARD STATE ──
    *
@@ -101,6 +109,12 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     // Validate recurring transfer at the commit boundary.
     const recurringTransfer = draft.type === 'prepare_recurring_transfer' ? validateRecurringTransferPayload(draft.transfer, balanceRef.current) : null;
     if (draft.type === 'prepare_recurring_transfer' && !recurringTransfer) return { ok: false, reason: 'insufficient_balance_or_invalid' };
+
+    // Stock order: balance for a buy, holdings for a sell.  The server's redeem
+    // also re-checks the signed quote and that the market is still open.
+    if (draft.type === 'prepare_stock_order' && stockOrderProblem(draft.order, balanceRef.current, heldUnits(draft.order.symbol))) {
+      return { ok: false, reason: 'insufficient_balance_or_invalid' };
+    }
 
     const redeemed = await redeemReceipt({ receiptId: receipt.receiptId, userId: receipt.userId, deviceId: receipt.deviceId, draft });
     if (!redeemed.ok) return { ok: false, reason: redeemed.reason };
@@ -131,6 +145,40 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
         createdAt: now,
         active: true,
       }]);
+    } else if (draft.type === 'prepare_stock_order') {
+      const order = draft.order;
+      // Re-check: balance or holdings may have changed while the server answered.
+      if (stockOrderProblem(order, balanceRef.current, heldUnits(order.symbol))) return { ok: false, reason: 'insufficient_balance_or_invalid' };
+      const sgdCents = sgdCentsForShares(order.priceUsdCents, order.shareUnits, order.fxRateMicros);
+      const current = holdingsRef.current[order.symbol] ?? { symbol: order.symbol, shareUnits: 0, costSgdCents: 0 };
+      const id = ++sequence.current;
+      const now = Date.now();
+      if (order.side === 'buy') {
+        balanceRef.current -= sgdCents;
+        holdingsRef.current = { ...holdingsRef.current, [order.symbol]: { symbol: order.symbol, shareUnits: current.shareUnits + order.shareUnits, costSgdCents: current.costSgdCents + sgdCents } };
+        setRecentTransfers(previous => [...previous, { amountCents: sgdCents, timestamp: now }]);
+      } else {
+        balanceRef.current += sgdCents;
+        const remaining = current.shareUnits - order.shareUnits;
+        // The cost of the shares sold leaves the position in proportion.
+        const remainingCost = Math.round(current.costSgdCents * remaining / current.shareUnits);
+        const next = { ...holdingsRef.current };
+        if (remaining > 0) next[order.symbol] = { symbol: order.symbol, shareUnits: remaining, costSgdCents: remainingCost };
+        else delete next[order.symbol];
+        holdingsRef.current = next;
+      }
+      setBalance(balanceRef.current);
+      publishHoldings();
+      setTransactions(previous => [{
+        id: `stock-${id}`,
+        name: `${order.side === 'buy' ? 'Bought' : 'Sold'} ${order.symbol}`,
+        category: `Investing · ${formatShares(order.shareUnits)} shares`,
+        date: 'Just now',
+        cents: order.side === 'buy' ? -sgdCents : sgdCents,
+        icon: order.side === 'buy' ? 'trending-up-outline' : 'cash-outline',
+        color: order.side === 'buy' ? '#e52032' : '#28886a',
+        background: order.side === 'buy' ? '#fff0f1' : '#eaf5ef',
+      }, ...previous]);
     } else if (draft.type === 'prepare_card_change') {
       setFrozen(draft.frozen);
     } else if (draft.type === 'reset_demo') {
@@ -139,6 +187,8 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
       setTransactions(initialTransactions);
       setRecentTransfers([]);
       setRecurringTransfers([]);
+      holdingsRef.current = {};
+      publishHoldings();
       setFrozen(false);
     }
     return { ok: true };
@@ -148,6 +198,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     if (!approvals.current) {
       approvals.current = createApprovalController({
         getBalanceCents: () => balanceRef.current,
+        getHoldingUnits: heldUnits,
         commit: async (action, receipt) => (await commitWithReceipt(receipt, action)).ok,
       });
     }
@@ -193,7 +244,7 @@ export function BankProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timeout);
   }, [pendingAction]);
   return (
-    <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, rejectAction, recentTransfers, recurringTransfers, cancelRecurringTransfer }}>
+    <BankContext.Provider value={{ balanceCents, transactions, hidden, setHidden, frozen, savingsGoal, updateSavingsGoal, notifications, markNotificationsRead, pendingAction, lastActionResult, proposeAction, rejectAction, recentTransfers, recurringTransfers, cancelRecurringTransfer, holdings }}>
       <LedgerContext.Provider value={{ commitWithReceipt, approveAction }}>{children}</LedgerContext.Provider>
     </BankContext.Provider>
   );

@@ -26,6 +26,7 @@ import { ConsoleFileAuditLog, type AuditLog } from './audit';
 import { createBiometricGateway, type BiometricGateway, type GatewayFailure } from './gateway';
 import { RedisAuditLog, RedisDeviceKeyStore, RedisEphemeralStore, type RedisLike } from './redisStores';
 import { createUpstashClient } from './upstashClient';
+import { checkStockOrder, quoteSecret } from '../market/quotes';
 import {
   JsonFileDeviceKeyStore, MemoryEphemeralStore, StoreUnavailableError,
   type DeviceKeyStore, type EphemeralStore,
@@ -84,7 +85,11 @@ export function defaultGateway(): BiometricGateway {
     const { kind, keys, ephemeral, audit } = selectStores();
     // Store TYPE only: never the URL or token.
     console.info(JSON.stringify({ level: 'info', event: 'biometric_store_selected', store: kind, mockBiometric: mock }));
-    const gateway = createBiometricGateway({ keys, ephemeral, audit, allowMock: mock, allowSimulated: false });
+    const gateway = createBiometricGateway({
+      keys, ephemeral, audit, allowMock: mock, allowSimulated: false,
+      // A stock order's signed quote and market hours are checked before Face ID and before settlement.
+      checkDraft: (draft, phase, at) => draft.type === 'prepare_stock_order' ? checkStockOrder(draft.order, phase, at, quoteSecret()) : null,
+    });
     holder.__digibankBiometricGateway = { gateway, mock, store: kind };
   }
   return holder.__digibankBiometricGateway.gateway;

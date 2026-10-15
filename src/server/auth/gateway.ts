@@ -19,8 +19,9 @@
  * critical action (transfer, card change) is signed under the SAME identity
  * that was verified at login.
  */
-import { createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { SIGNATURE_ALGORITHMS } from '../../lib/biometric/protocol';
+import { createPublicKey, randomBytes } from 'node:crypto';
+import { verifySignatureWebCrypto } from '../signatureVerify';
+import { SIGNATURE_ALGORITHMS, type SignatureAlgorithm } from '../../lib/biometric/protocol';
 import {
   DEFAULT_RATE_LIMIT, generateSalt, generateSessionToken, generateVerificationCode, hashPassword, safeEqual,
   MAX_VERIFICATION_ATTEMPTS, VERIFICATION_CODE_TTL_MS,
@@ -180,29 +181,10 @@ export class AuthGateway {
       } else {
         return { ok: false, reason: 'biometric_verification_failed' };
       }
-
-      if (!verified) {
-        const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
-        if (lockDuration > 0) {
-          user.frozen = true;
-          await this.users.put(user);
-          this.sessions.deleteAllForUser(userId);
-          this.issueVerificationCode(user);
-          return { ok: false, reason: 'account_frozen' };
-        }
-        return { ok: false, reason: 'biometric_verification_failed' };
-      }
     } catch {
-      const lockDuration = this.rateLimiter.recordFailure(userId, this.rateLimitConfig);
-      if (lockDuration > 0) {
-        user.frozen = true;
-        await this.users.put(user);
-        this.sessions.deleteAllForUser(userId);
-        this.issueVerificationCode(user);
-        return { ok: false, reason: 'account_frozen' };
-      }
-      return { ok: false, reason: 'biometric_verification_failed' };
+      verified = false;
     }
+    if (!verified) return this.recordFailure(user, 'biometric_verification_failed');
 
     // Success: reset rate limiter, issue session
     await this.rateLimiter.reset(userId);

@@ -6,7 +6,7 @@ import { createChatHandler as configureChatHandler } from '../src/server/chat';
 const testKey = 'test-only-placeholder-key';
 const endpoint = 'http://localhost:8081/api/chat';
 const validInput = { messages: [{ role: 'user', content: 'What is my demo balance?' }], balanceCents: 123456 };
-const expectedTools = ['open_page', 'prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change', 'update_savings_goal', 'summarize_notifications'];
+const expectedTools = ['open_page', 'prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change', 'prepare_stock_order', 'update_savings_goal', 'summarize_notifications'];
 const savingsGoal = { name: 'Holiday', savedCents: 360000, targetCents: 500000 };
 const notifications = [
   { id: 'salary', title: 'Salary received', body: 'Your September salary has arrived.', read: false },
@@ -139,7 +139,7 @@ test('out_of_scope: non-banking input returns fixed refusal with category, no LL
   const body = await response.json();
   assert.deepEqual(Object.keys(body).sort(), ['category', 'reply']);
   assert.equal(body.category, 'out_of_scope');
-  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   assert.ok(!body.action, 'out_of_scope must never include an action');
 });
 
@@ -151,7 +151,7 @@ test('out_of_scope: jokes and coding help are rejected with fixed message', asyn
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.category, 'out_of_scope');
-    assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+    assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   }
   assert.equal(calls, 0, 'no LLM calls for any out-of-scope input');
 });
@@ -164,7 +164,7 @@ test('flagged: injection-attempt input returns flagged category, no LLM call', a
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.category, 'flagged');
-  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.');
+  assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   assert.ok(!body.action, 'flagged input must never include an action');
 });
 
