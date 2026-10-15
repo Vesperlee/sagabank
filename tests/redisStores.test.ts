@@ -73,6 +73,8 @@ class FakeRedis implements RedisLike {
 }
 
 const USER = 'demo-user';
+// HTTP handlers need a signed-in user; tests stand in for the session check.
+const signedIn = async () => ({ userId: USER });
 const DEVICE = 'device-a';
 const transfer = (amountCents = 1000): GatewayDraft => ({
   type: 'prepare_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents, note: '' },
@@ -188,7 +190,7 @@ test('Redis errors make every step fail closed with store_unavailable (HTTP 503)
   assert.deepEqual(await t.gateway.enroll({ userId: USER, deviceId: 'd2', ...key, signerKind: 'simulated' }), { ok: false, reason: 'store_unavailable' });
   assert.deepEqual(await t.gateway.redeem({ receiptId: 'rc_x', userId: USER, deviceId: DEVICE, draft: transfer() }), { ok: false, reason: 'store_unavailable' });
 
-  const res = await createBiometricHandler('challenge', () => t.gateway)(new Request('http://localhost/api/gateway/challenge', {
+  const res = await createBiometricHandler('challenge', () => t.gateway, signedIn)(new Request('http://localhost/api/gateway/challenge', {
     method: 'POST', body: JSON.stringify({ userId: USER, deviceId: DEVICE, draft: transfer() }),
   }));
   assert.equal(res.status, 503);

@@ -13,6 +13,9 @@ import { createChatHandler } from '../src/server/chat';
 import { independentlyInterpret, ValidatorUnavailableError } from '../src/server/validatorInterpret';
 import { classifyReplyRoute, requiresValidation } from '../src/lib/validatorRouting';
 
+// Handlers need a signed-in user; tests stand in for the session check.
+const signedIn = async () => ({ userId: 'demo-user' });
+
 const ALEX = { recipient: 'Alex Tan', account: '025183746', amountCents: 1000, note: '' };
 
 function chatRequest(content: string) {
@@ -69,7 +72,7 @@ async function withLogs<T>(fn: () => Promise<T>) {
 
 async function send(content: string, planner: () => Response, validator?: () => Response) {
   const { fetch, state } = providers(planner, validator);
-  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, fetch });
+  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch });
   const { result, events } = await withLogs(async () => {
     const res = await handler(chatRequest(content));
     return { status: res.status, body: await res.json() };
@@ -135,6 +138,7 @@ test('clean transfer "transfer 10 to alex" → verified and offered for approval
   assert.match(reviewInput, /transfer 10 to alex/);
   assert.match(reviewInput, /"draft":\{"intentType":"prepare_transfer"/);
   assert.match(reviewInput, /"amountCents":1000/);
+  assert.match(reviewInput, /\n\nCURRENT DATE \(supplied by the app\): \d{4}-\d{2}-\d{2}$/);
   assert.equal(r.state.validatorBodies[0].model, 'z-ai/glm-5.3:thinking');
 });
 
@@ -243,14 +247,14 @@ test('review receives prior user context for follow-up corrections', async () =>
     { role: 'assistant', content: 'Please review your transfer.' },
     { role: 'user', content: 'Change the transfer amount to 10 dollars' },
   ];
-  const handler = createChatHandler({ apiKey: () => 'test-key', fetch });
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
   const response = await handler(new Request('http://localhost:8081/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages, balanceCents: 8_000_000 }),
   }));
   assert.equal((await response.json()).action.transfer.amountCents, 1000);
   const content = (state.validatorBodies[0].messages as { content: string }[])[1].content;
-  const sent = JSON.parse(content.slice('<user_input>'.length, -'</user_input>'.length));
+  const sent = JSON.parse(content.slice('<user_input>'.length, content.indexOf('</user_input>')));
   assert.deepEqual(sent.conversation, messages);
 });
 
@@ -268,7 +272,7 @@ test('a mistaken planner card state is corrected even if it matches the current 
   const { fetch, state } = providers(() => toolReply('prepare_card_change', { frozen: true }), () => validatorReply(JSON.stringify({
     actions: [{ intentType: 'prepare_card_change', cardChange: { frozen: false } }],
   })));
-  const handler = createChatHandler({ apiKey: () => 'test-key', fetch });
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
   const response = await handler(new Request('http://localhost:8081/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages: [{ role: 'user', content: 'Unfreeze my card' }], balanceCents: 10000, frozen: true }),
@@ -284,7 +288,7 @@ test('the original draft remains hidden while review is pending; cancellation di
   const reviewing = new Promise<void>(resolve => { started = resolve; });
   let calls = 0;
   let reviewSignal: AbortSignal | null | undefined;
-  const handler = createChatHandler({ apiKey: () => 'test-key', fetch: async (_url, init) => {
+  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch: async (_url, init) => {
     if (++calls === 1) return plannerTransfer('1000')();
     reviewSignal = init?.signal;
     started();
@@ -311,4 +315,54 @@ test('VALIDATOR_DEBUG logs the raw response, with account numbers redacted', asy
   assert.ok(call);
   assert.match(String(call.rawResponse), /"recipient":"Alex Tan"/);
   assert.doesNotMatch(String(call.rawResponse), /025183746/);
+});
+
+// ── 3. Multi-turn requests and dates ──────────────────────────────────
+
+/** Runs one chat turn with a fixed clock, recording the planner and validator request bodies. */
+async function converse(messages: { role: 'user' | 'assistant'; content: string }[], planner: () => Response, validator: () => Response, nowMs: number) {
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? '{}')));
+    return bodies.length === 1 ? planner() : validator();
+  }) as typeof globalThis.fetch;
+  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch, now: () => nowMs });
+  const res = await handler(new Request('http://localhost:8081/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: JSON.stringify({ messages, balanceCents: 8_000_000 }),
+  }));
+  const userContent = (body: Record<string, unknown> | undefined) => ((body?.messages ?? []) as { content: string }[]).at(-1)?.content ?? '';
+  return { status: res.status, body: await res.json(), calls: bodies.length, planner: userContent(bodies[0]), validator: userContent(bodies[1]) };
+}
+
+const alexFollowUp = [
+  { role: 'user' as const, content: 'Send money to Alex Tan' },
+  { role: 'assistant' as const, content: 'How much would you like to send to Alex Tan?' },
+  { role: 'user' as const, content: '10' },
+];
+
+test('a short answer to the assistant\'s question stays in scope and the reviewer sees the earlier turns', async () => {
+  const r = await converse(alexFollowUp, plannerTransfer('10.00'), () => validatorReply(cleanInterpretation), Date.now());
+  assert.equal(r.status, 200);
+  assert.equal(r.body.validation.outcome, 'verified');
+  const sent = JSON.parse(r.validator.slice('<user_input>'.length, r.validator.indexOf('</user_input>')));
+  assert.deepEqual(sent.conversation, alexFollowUp);
+});
+
+test('an off-topic message after a plain answer is still out of scope', async () => {
+  const r = await converse([
+    { role: 'user', content: 'What is my balance?' },
+    { role: 'assistant', content: 'Your demo balance is SGD 80,000.00.' },
+    { role: 'user', content: 'tell me a joke' },
+  ], () => { throw new Error('planner must not be called'); }, () => { throw new Error('validator must not be called'); }, Date.now());
+  assert.equal(r.body.category, 'out_of_scope');
+  assert.equal(r.calls, 0);
+});
+
+test('planner and validator get the same Singapore date, even when UTC is still on the previous day', async () => {
+  // 20:00 UTC on 14 Oct is 04:00 on 15 Oct in Singapore.
+  const r = await converse(alexFollowUp, plannerTransfer('10.00'), () => validatorReply(cleanInterpretation), Date.parse('2026-10-14T20:00:00Z'));
+  assert.match(r.planner, /Today's date in Singapore is 2026-10-15\./);
+  assert.match(r.validator, /CURRENT DATE \(supplied by the app\): 2026-10-15$/);
 });

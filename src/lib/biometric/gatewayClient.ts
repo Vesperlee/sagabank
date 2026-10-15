@@ -4,6 +4,7 @@
  * success it did not receive from the server.
  */
 import { apiUrl } from '../apiBase';
+import { reportUnauthorized, sessionHeaders } from '../auth/sessionToken';
 import type {
   BiometricConfig, ChallengeRequest, ChallengeResponse, EnrollRequest, ExecuteRequest,
   ExecuteResponse, GatewayReceipt, RedeemRequest, RedeemResponse,
@@ -13,7 +14,8 @@ type Fail = { ok: false; reason: string };
 
 async function post<T extends { ok: boolean }>(path: string, body: unknown): Promise<T | Fail> {
   try {
-    const res = await fetch(apiUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(apiUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json', ...sessionHeaders() }, body: JSON.stringify(body) });
+    reportUnauthorized(res);
     const data = await res.json().catch(() => null) as (T | Fail | null);
     if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') return { ok: false, reason: `http_${res.status}` };
     if (!res.ok && data.ok) return { ok: false, reason: `http_${res.status}` };
@@ -60,6 +62,11 @@ export function describeGatewayFailure(reason: string): string {
     receipt_expired: 'The approval receipt expired.',
     receipt_already_used: 'The approval receipt was already used.',
     network_error: 'The bank server could not be reached.',
+    unauthenticated: 'Your session has ended. Please log in again.',
+    quote_invalid: 'The stock price for this order could not be verified.',
+    quote_expired: 'The held stock price expired. Refresh the price and try again.',
+    market_closed: 'The US stock market is closed. Check the Invest screen for when it reopens.',
+    session_user_mismatch: 'This request does not belong to the signed-in user.',
     store_unavailable: 'The bank\'s security service is temporarily unavailable. Please try again shortly.',
     unknown_challenge: 'This verification expired or is no longer valid.',
     unknown_receipt: 'The approval receipt expired or is no longer valid.',

@@ -14,7 +14,7 @@ export type ChatMessage = {
 export const welcome: ChatMessage = {
   id: 0,
   role: 'assistant',
-  text: 'Hi John! I can open menus, adjust your savings goal, summarise notifications, and prepare a transfer or card change. Transfers and card changes need your approval on a separate screen.',
+  text: 'Hi John! I can open menus, adjust your savings goal, summarise notifications, and prepare a transfer, recurring transfer, card change or demo stock order. Those always need your approval on a separate screen.',
 };
 
 type ChatState = {

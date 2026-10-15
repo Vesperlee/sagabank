@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { genUserSig, getTencentConfig } from './tencentSig';
 import { allowedVoiceOrigin, callTencent, TencentApiError, voiceBody, voiceJson } from './tencentApi';
+import { authenticateRequest, sessionCheckUnavailable, unauthenticated, type Authenticated } from './auth/http';
 
 type Session = { roomId: string; userId: string; botId: string; expires: number; taskId?: string };
 function sign(session: Session, key: string) {
@@ -20,13 +21,23 @@ function verify(token: unknown, key: string): Session | null {
   } catch { return null; }
 }
 
-export function createTrtcSessionHandler(options: { config?: typeof getTencentConfig; fetch?: typeof fetch } = {}) {
+export function createTrtcSessionHandler(options: {
+  config?: typeof getTencentConfig; fetch?: typeof fetch;
+  /** Resolves the signed-in user; defaults to the X-Session-Token check. */
+  authenticate?: (request: Request) => Promise<Authenticated | null>;
+} = {}) {
   let windowStart = Date.now();
   let count = 0;
   let active = 0;
   return async (request: Request) => {
     if (request.method !== 'POST') return voiceJson({ error: 'Use POST.' }, 405);
     if (!allowedVoiceOrigin(request)) return voiceJson({ error: 'Open voice from the banking app.' }, 403);
+    // Paid Tencent usage is for signed-in users only.
+    try {
+      if (!(await (options.authenticate ?? authenticateRequest)(request))) return unauthenticated();
+    } catch {
+      return sessionCheckUnavailable();
+    }
     let body: Record<string, unknown>;
     try { body = await voiceBody(request); } catch { return voiceJson({ error: 'Invalid voice request.' }, 400); }
     if (!['credentials', 'start', 'stop'].includes(String(body.action))) return voiceJson({ error: 'Invalid voice action.' }, 400);

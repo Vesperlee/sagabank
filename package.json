@@ -54,6 +54,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "test": "tsx --test tests/*.test.ts",
+    "smoke:deployed": "tsx scripts/smoke-deployed.mts",
     "validator": "cd validator-service && npx tsx src/server.ts",
     "dev:all": "concurrently -n webapp,validator -c blue,green \"expo start --web\" \"cd validator-service && npx tsx src/server.ts\""
   },

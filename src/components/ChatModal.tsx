@@ -17,11 +17,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { isAgentAction, type AgentAction } from '../lib/agent';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
 import { useBank, type RecentTransfer } from '../context/BankContext';
+import type { Holding } from '../lib/market';
 import type { BankNotification, SavingsGoal } from '../lib/demoData';
 import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
 import LiveSpeechButton from './LiveSpeechButton';
 import { apiUrl } from '../lib/apiBase';
+import { reportUnauthorized, sessionHeaders } from '../lib/auth/sessionToken';
 
 export type ChatModalProps = {
   visible: boolean;
@@ -39,6 +41,7 @@ type ChatRequest = {
   savingsGoal: SavingsGoal;
   notifications: BankNotification[];
   recentTransfers: RecentTransfer[];
+  holdings: Holding[];
 };
 
 type FailedRequest = {
@@ -77,7 +80,7 @@ export default function ChatModal({
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
-  const { savingsGoal, notifications, recentTransfers } = useBank();
+  const { savingsGoal, notifications, recentTransfers, holdings } = useBank();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
@@ -100,7 +103,7 @@ export default function ChatModal({
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
     setMessages(nextMessages);
-    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers }, signal);
+    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings }, signal);
   }
 
   const liveVoiceBusy = liveSpeech.phase !== 'idle';
@@ -150,10 +153,12 @@ export default function ChatModal({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...sessionHeaders(),
         },
         body: JSON.stringify(request),
         signal: controller.signal,
       });
+      reportUnauthorized(response);
       const data: unknown = await response.json();
       if (!response.ok) {
         failure = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
@@ -215,7 +220,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings });
   }
 
   function retryLastMessage() {
@@ -227,6 +232,7 @@ export default function ChatModal({
       savingsGoal,
       notifications,
       recentTransfers,
+      holdings,
     });
   }
 
@@ -461,7 +467,7 @@ export default function ChatModal({
                 {draft.length > 2000 && <Text accessibilityRole="alert" style={styles.errorText}>Your draft is over 2,000 characters. Shorten it before sending; your voice text has been kept.</Text>}
                 <View style={styles.demoNote}>
                   <Ionicons name="flask-outline" size={11} color="#92999e" />
-                  <Text style={styles.demoNoteText}>Tencent processes voice and spoken replies. NanoGPT processes chat and demo account context. Live voice sends each completed sentence automatically; transfers and card changes need separate approval.</Text>
+                  <Text style={styles.demoNoteText}>Tencent turns your voice into text and Deepgram reads replies aloud. NanoGPT processes chat and demo account context. Live voice sends each completed sentence automatically; transfers, recurring transfers, card changes and stock orders need separate approval.</Text>
                 </View>
               </View>
             </SafeAreaView>

@@ -105,7 +105,7 @@ export const SAFE_REFUSAL_MESSAGE =
  * The webapp displays this verbatim — never LLM-generated text.
  */
 export const OUT_OF_SCOPE_MESSAGE =
-  'I can only help with banking tasks such as transfers, payments, balance checks and subscriptions.';
+  'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.';
 
 /**
  * The four classifier categories.  `out_of_scope` is new in stage 2.
