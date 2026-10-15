@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Saga Bank",
-    "slug": "sagabank-demo",
+    "slug": "saga-bank",
     "scheme": "sagabank-demo",
     "version": "1.0.0",
     "orientation": "default",
@@ -55,7 +55,7 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "e14432db-4947-48f3-9899-a7c8fba0d193"
+        "projectId": "001c0869-0583-4c0a-a90f-628ed993f46c"
       }
     },
     "owner": "vesperlee"
