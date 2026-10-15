@@ -23,7 +23,7 @@ async function main() {
   assert.equal(corrected.length, 1);
   assert.deepEqual(corrected[0].transfer, expected);
   assert.notEqual(corrected[0].injectionDetected, true);
-  console.log('GLM 5.3 Thinking corrected a deliberately wrong draft amount: passed.');
+  console.log('The DeepSeek V4.1 Flash reviewer corrected a deliberately wrong draft amount: passed.');
 }
 
 void main().catch(() => { console.error('Transaction review check failed; inspect server diagnostics.'); process.exitCode = 1; });

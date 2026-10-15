@@ -65,7 +65,7 @@ type HandlerOptions = {
 };
 
 const MAX_BODY_BYTES = 105_000;
-// Main chatbot (planner).  The draft reviewer keeps GLM 5.3 Thinking (validatorInterpret.ts).
+// Main chatbot (planner).  The draft reviewer (validatorInterpret.ts) uses the same model in a separate call.
 const MODEL = 'deepseek/deepseek-v4.1-flash';
 
 // ── LEAST PRIVILEGE BOUNDARY ──
@@ -519,7 +519,7 @@ function ruleCheck(action: CriticalAction, input: ChatInput): ValidatorResult | 
 }
 
 /**
- * Review the draft in a second GLM call, then validate the corrected action.
+ * Review the draft in a second model call, then validate the corrected action.
  * `today` is the same Singapore date the planner was given.
  */
 async function runValidator(
@@ -931,7 +931,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
       }
 
-      // A second GLM 5.3 Thinking call reviews the draft and conversation.
+      // A second DeepSeek V4.1 Flash call reviews the draft and conversation.
       // Only the checked final action and its regenerated summary reach the UI.
       if (requiresValidation(classifyReplyRoute(reply)) && isCriticalAction(reply.action)) {
         const { reviewedAction, ...validation } = await runValidator(input, reply.action, key, fetchProvider, controller.signal, today, callContext);

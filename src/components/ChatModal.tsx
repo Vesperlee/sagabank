@@ -176,7 +176,7 @@ export default function ChatModal({
       }
       if (requestRef.current !== controller || controller.signal.aborted) return null;
 
-      // The server reviews and corrects critical drafts in a second GLM 5.3
+      // The server reviews and corrects critical drafts in a second DeepSeek V4.1 Flash
       // Thinking call. Only a verified final action reaches the approval flow;
       // unclear requests or failed reviews return a message with no action.
       const action = 'action' in data && isAgentAction(data.action) ? data.action as AgentAction : null;

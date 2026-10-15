@@ -43,7 +43,7 @@ Applies only when the action starts in chat. Each step can end the request:
    - `checkAbnormalTransfer` (`src/server/validatorCompare.ts`): no LLM. A transfer over 50 %
      of the balance is **denied**. Three or more transfers in 10 minutes **freezes** the request
      (only applied to regular transfers, see [known issues](known-issues.md)).
-   - `reviewPlannerDraft` (`src/server/validatorInterpret.ts`): a second GLM call that reads the
+   - `reviewPlannerDraft` (`src/server/validatorInterpret.ts`): a second DeepSeek V4.1 Flash call that reads the
      whole conversation plus the planner's draft (and the same date the planner got) and returns the
      corrected draft as strict JSON. Ambiguous, incomplete or multi-action requests come back as `no_action`.
    - `runValidator` (`src/server/chat.ts`) checks that result. A different intent or extra fields get a

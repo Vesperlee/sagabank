@@ -139,7 +139,7 @@ test('clean transfer "transfer 10 to alex" → verified and offered for approval
   assert.match(reviewInput, /"draft":\{"intentType":"prepare_transfer"/);
   assert.match(reviewInput, /"amountCents":1000/);
   assert.match(reviewInput, /\n\nCURRENT DATE \(supplied by the app\): \d{4}-\d{2}-\d{2}$/);
-  assert.equal(r.state.validatorBodies[0].model, 'z-ai/glm-5.3:thinking');
+  assert.equal(r.state.validatorBodies[0].model, 'deepseek/deepseek-v4.1-flash');
 });
 
 test('review corrects the amount before returning the final draft and summary', async () => {
