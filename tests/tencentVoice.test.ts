@@ -70,6 +70,25 @@ test('rejects foreign origins, oversized JSON, missing configuration and arbitra
   assert.equal((await post(request({ action: 'start', token: 'fake.signature' }))).status, 401);
 });
 
+test('accepts the address the page was opened on and APP_ORIGIN deployment URLs, but not other sites', async () => {
+  const post = createTrtcSessionHandler({ authenticate: signedIn, config: () => config });
+  const hosted = (origin: string, host = 'saga-bank.expo.app') => new Request('http://internal-worker/api/trtc-session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Host: host }, body: JSON.stringify({ action: 'credentials' }),
+  });
+  const previous = process.env.APP_ORIGIN;
+  process.env.APP_ORIGIN = 'https://saga-bank.expo.app';
+  try {
+    // request.url is internal on EAS Hosting; the Host header is the public address.
+    assert.equal((await post(hosted('https://saga-bank.expo.app'))).status, 200);
+    assert.equal((await post(hosted('https://old-name-luna.expo.app', 'old-name-luna.expo.app'))).status, 200);
+    assert.equal((await post(hosted('https://saga-bank--a1b2c3d4.expo.app', 'internal'))).status, 200);
+    assert.equal((await post(hosted('https://another.expo.app'))).status, 403);
+    assert.equal((await post(hosted('https://saga-bank.expo.app.attacker.example'))).status, 403);
+  } finally {
+    if (previous === undefined) delete process.env.APP_ORIGIN; else process.env.APP_ORIGIN = previous;
+  }
+});
+
 test('limits new sessions while allowing the owner to stop an existing task', async () => {
   const post = createTrtcSessionHandler({ authenticate: signedIn, config: () => config, fetch: async () => Response.json({ Response: { TaskId: 'task' } }) });
   const credential = await (await post(request({ action: 'credentials' }))).json();

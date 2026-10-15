@@ -49,9 +49,24 @@ export function voiceJson(body: object, status = 200) {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 
+/**
+ * Voice is allowed from the address the page was opened on (the Host header:
+ * on EAS Hosting request.url can be an internal URL), from APP_ORIGIN, and from
+ * APP_ORIGIN's per-deployment EAS URLs (https://saga-bank--abc123.expo.app).
+ * Other sites are refused.  Requests without an Origin header (the native app)
+ * are allowed; every voice route also requires a signed-in session.
+ */
 export function allowedVoiceOrigin(request: Request) {
   const origin = request.headers.get('origin');
-  return !origin || origin === (process.env.APP_ORIGIN?.trim() || new URL(request.url).origin);
+  if (!origin) return true;
+  const url = new URL(request.url);
+  const host = request.headers.get('host');
+  const isLocalDevelopment = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const appOrigin = process.env.APP_ORIGIN?.trim() || '';
+  const allowed = [appOrigin, url.origin, host ? `${isLocalDevelopment ? url.protocol : 'https:'}//${host}` : ''];
+  if (allowed.includes(origin)) return true;
+  const project = /^https:\/\/([a-z0-9-]+)\.expo\.app$/.exec(appOrigin)?.[1];
+  return !!project && new RegExp(`^https://${project}--[a-z0-9-]+\\.expo\\.app$`).test(origin);
 }
 
 export async function voiceBody(request: Request): Promise<Record<string, unknown>> {
