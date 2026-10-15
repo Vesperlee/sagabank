@@ -49,12 +49,23 @@ export function voiceJson(body: object, status = 200) {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 
+/** "saga-bank" for saga-bank.expo.app and its deployment URLs (saga-bank--abc123.expo.app). */
+function easProject(hostname: string | null | undefined) {
+  return /^([a-z0-9-]+?)(?:--[a-z0-9-]+)?\.expo\.app$/.exec(hostname ?? '')?.[1];
+}
+
+function hostnameOf(value: string | null | undefined) {
+  try { return value ? new URL(value.includes('://') ? value : `https://${value}`).hostname : undefined; } catch { return undefined; }
+}
+
 /**
- * Voice is allowed from the address the page was opened on (the Host header:
- * on EAS Hosting request.url can be an internal URL), from APP_ORIGIN, and from
- * APP_ORIGIN's per-deployment EAS URLs (https://saga-bank--abc123.expo.app).
- * Other sites are refused.  Requests without an Origin header (the native app)
- * are allowed; every voice route also requires a signed-in session.
+ * Voice is allowed from the address the page was opened on, from APP_ORIGIN,
+ * and from any address of the same EAS Hosting project (the production alias
+ * saga-bank.expo.app and deployment URLs saga-bank--abc123.expo.app).  EAS
+ * Hosting routes the alias to a deployment, so Origin, Host and request.url
+ * can name different addresses of that one project.  Other sites, including
+ * other *.expo.app projects, are refused.  Requests without an Origin header
+ * (the native app) are allowed; every voice route also requires a signed-in session.
  */
 export function allowedVoiceOrigin(request: Request) {
   const origin = request.headers.get('origin');
@@ -65,8 +76,10 @@ export function allowedVoiceOrigin(request: Request) {
   const appOrigin = process.env.APP_ORIGIN?.trim() || '';
   const allowed = [appOrigin, url.origin, host ? `${isLocalDevelopment ? url.protocol : 'https:'}//${host}` : ''];
   if (allowed.includes(origin)) return true;
-  const project = /^https:\/\/([a-z0-9-]+)\.expo\.app$/.exec(appOrigin)?.[1];
-  return !!project && new RegExp(`^https://${project}--[a-z0-9-]+\\.expo\\.app$`).test(origin);
+  if (!origin.startsWith('https://')) return false;
+  const originProject = easProject(hostnameOf(origin));
+  if (!originProject) return false;
+  return [appOrigin, url.hostname, host].some(address => easProject(hostnameOf(address)) === originProject);
 }
 
 export async function voiceBody(request: Request): Promise<Record<string, unknown>> {

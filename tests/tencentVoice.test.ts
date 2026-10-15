@@ -84,6 +84,13 @@ test('accepts the address the page was opened on and APP_ORIGIN deployment URLs,
     assert.equal((await post(hosted('https://saga-bank--a1b2c3d4.expo.app', 'internal'))).status, 200);
     assert.equal((await post(hosted('https://another.expo.app'))).status, 403);
     assert.equal((await post(hosted('https://saga-bank.expo.app.attacker.example'))).status, 403);
+    // Without APP_ORIGIN: the production alias routed to a deployment host is the same project.
+    delete process.env.APP_ORIGIN;
+    assert.equal((await post(hosted('https://saga-bank.expo.app', 'saga-bank--xmej3wv4pw.expo.app'))).status, 200);
+    assert.equal((await post(hosted('https://saga-bank--xmej3wv4pw.expo.app', 'saga-bank.expo.app'))).status, 200);
+    assert.equal((await post(hosted('https://saga-bank-evil.expo.app', 'saga-bank--xmej3wv4pw.expo.app'))).status, 403);
+    assert.equal((await post(hosted('https://other--saga-bank.expo.app', 'saga-bank.expo.app'))).status, 403);
+    assert.equal((await post(hosted('http://saga-bank.expo.app', 'saga-bank--xmej3wv4pw.expo.app'))).status, 403);
   } finally {
     if (previous === undefined) delete process.env.APP_ORIGIN; else process.env.APP_ORIGIN = previous;
   }

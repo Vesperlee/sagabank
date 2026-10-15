@@ -27,17 +27,17 @@ Scan the QR code using an Expo Go version compatible with SDK 57. The phone and 
 
 1. Start on the overview with SGD 80,000.00 in the demo Saga Multiplier account.
 2. Choose **Send money**, **Transfer funds**, or the **Pay & transfer** navigation item.
-3. Select Alex Tan or enter a recipient name and a 6â€“18 digit account number.
+3. Select Alex Tan or enter a recipient name and a 6–18 digit account number.
 4. Enter an amount, review it, and confirm. A receipt appears; the balance and recent activity update immediately.
-5. Open **Ask Saga**. Ask â€œWhat is my balance?â€ or â€œOpen my activity.â€ The assistant can answer questions and open supported pages or menus. Your conversation stays available when you reopen chat after navigating.
-6. Ask â€œTransfer SGD 12.34 to Alex Tan, account 025183746, for lunch.â€ A separate approval screen shows the exact amount, recipient, account, source, and note. Approve it to update the demo balance, or reject/dismiss it to leave the account unchanged. The result is also recorded in chat.
-7. Ask â€œFreeze my card,â€ approve it, then ask â€œUnfreeze my card.â€ Review the card and target status on the separate approval screen each time. The card controls under **My cards** use the same approval screen.
-8. In chat, tap the microphone, allow microphone access, speak, and stop recording. Review or edit the resulting text, then send it. Saying â€œapproveâ€ never replaces the separate approval button.
+5. Open **Ask Saga**. Ask “What is my balance?” or “Open my activity.” The assistant can answer questions and open supported pages or menus. Your conversation stays available when you reopen chat after navigating.
+6. Ask “Transfer SGD 12.34 to Alex Tan, account 025183746, for lunch.” A separate approval screen shows the exact amount, recipient, account, source, and note. Approve it to update the demo balance, or reject/dismiss it to leave the account unchanged. The result is also recorded in chat.
+7. Ask “Freeze my card,” approve it, then ask “Unfreeze my card.” Review the card and target status on the separate approval screen each time. The card controls under **My cards** use the same approval screen.
+8. In chat, tap the microphone, allow microphone access, speak, and stop recording. Review or edit the resulting text, then send it. Saying “approve” never replaces the separate approval button.
 9. Open **Activity** to search by recipient or category and filter money in/out.
 10. Use the eye icon to hide or reveal dashboard balances.
-11. Ask â€œOpen Help and Supportâ€ or â€œOpen Settingsâ€ to open the corresponding dialog.
-12. Choose **Edit savings goal** on the overview to change its name or target. You can also ask â€œChange my savings goal target to SGD 7,500â€ in chat. The dashboard updates immediately; the saved amount and account balance stay the same.
-13. Ask â€œSummarise my notificationsâ€ for a summary directly in chat. This does not open the notification panel or mark anything as read. â€œRead my unread notificationsâ€ limits the summary to unread items.
+11. Ask “Open Help and Support” or “Open Settings” to open the corresponding dialog.
+12. Choose **Edit savings goal** on the overview to change its name or target. You can also ask “Change my savings goal target to SGD 7,500” in chat. The dashboard updates immediately; the saved amount and account balance stay the same.
+13. Ask “Summarise my notifications” for a summary directly in chat. This does not open the notification panel or mark anything as read. “Read my unread notifications” limits the summary to unread items.
 
 ## Included
 
@@ -67,7 +67,7 @@ This is a demonstration of an approval boundary, not real-bank authentication or
 
 ## Biometric transaction signing
 
-Every ledger change (chat-approved transfer or card change, manual transfer, and *Settings â†’ Reset demo to starting balance*) needs a signature from a key on the device, verified by the server:
+Every ledger change (chat-approved transfer or card change, manual transfer, and *Settings → Reset demo to starting balance*) needs a signature from a key on the device, verified by the server:
 
 1. **Enrollment.** The device creates a key pair and sends only its **public key** (`POST /api/biometric/enroll`). No biometric data is stored or transmitted; the fingerprint only unlocks the private key on the device. Re-enrolling replaces the key and cancels outstanding challenges; `POST /api/biometric/revoke` disables a device.
 2. **Challenge.** `POST /api/gateway/challenge` returns a one-time challenge = `SHA-256(canonical JSON of {draft, nonce, expiresAt, userId, deviceId})`, valid for 2 minutes.
@@ -105,7 +105,7 @@ Each user message can contain up to 2,000 characters. The app sends up to 19 rec
 
 ### Tencent voice: web, Android, and iOS
 
-In **Ask Saga**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. **Live conversation â€” talk and listen** sends each completed sentence automatically, shows the assistant's reply as text, and reads it aloud using Deepgram. The microphone pauses while the assistant thinks and speaks, then listening resumes. Stop remains available during connection, thinking, and playback. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice and cancels playback. If speech generation fails, the text reply remains available in chat.
+In **Ask Saga**, the microphone starts dictation with live captions. Tap stop to place the transcript into your draft for review; cancel discards it. Dictation ends after 60 seconds. **Live conversation — talk and listen** sends each completed sentence automatically, shows the assistant's reply as text, and reads it aloud using Deepgram. The microphone pauses while the assistant thinks and speaks, then listening resumes. Stop remains available during connection, thinking, and playback. Live sessions end after ten minutes. Closing chat or putting the app in the background ends voice and cancels playback. If speech generation fails, the text reply remains available in chat.
 
 Audio is published to a randomly named TRTC room. The server creates short-lived UserSig credentials and starts a targeted `StartAITranscription` task. Captions arrive through TRTC custom messages. A separate bot identity subscribes only to that session's user. Stop closes the room and calls `StopAITranscription`; Tencent's 60-second room-idle timeout also cleans up if the network disappears.
 
@@ -117,9 +117,9 @@ Edit `.env.local` in this directory (not `local.env`). Keep the existing NanoGPT
 
 | Variable | Source |
 | --- | --- |
-| `TENCENT_SDK_APP_ID` | [TRTC Console](https://console.trtc.io/) â†’ App Management â†’ your RTC Engine app â†’ SDKAppID |
+| `TENCENT_SDK_APP_ID` | [TRTC Console](https://console.trtc.io/) → App Management → your RTC Engine app → SDKAppID |
 | `TENCENT_SECRET_KEY` | The same app's SDKSecretKey, used only to generate UserSig |
-| `TENCENT_SECRET_ID` | [Cloud API Keys](https://console.tencentcloud.com/cam/capi) â†’ SecretId |
+| `TENCENT_SECRET_ID` | [Cloud API Keys](https://console.tencentcloud.com/cam/capi) → SecretId |
 | `TENCENT_CLOUD_SECRET_KEY` | SecretKey from that exact Cloud API key pair, not the TRTC application key |
 | `TENCENT_REGION` | API region; default `ap-singapore` |
 | `TENCENT_STT_LANGUAGE` | Transcription language; default `en` |

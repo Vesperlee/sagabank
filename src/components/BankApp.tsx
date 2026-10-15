@@ -78,7 +78,7 @@ export default function BankApp() {
     setChatOpen(false);
   };
   const openInfo = (title: string, body: string, icon: IconName = 'information-circle-outline') => setInfo({ title, body, icon });
-  const money = (cents: number) => bank.hidden ? '������' : formatMoney(cents);
+  const money = (cents: number) => bank.hidden ? '••••••' : formatMoney(cents);
   const nav = [
     { key: 'home', title: 'Overview', mobile: 'Home', icon: 'grid-outline' as IconName, action: () => router.replace('/') },
     { key: 'transfer', title: 'Pay & transfer', mobile: 'Transfer', icon: 'swap-horizontal-outline' as IconName, action: () => setTransferOpen(true) },
@@ -96,7 +96,7 @@ export default function BankApp() {
   const showHelp = () => openInfo('Help & support', 'Ask Saga about your balance, savings goal or notifications, or ask it to open a menu. You can edit your savings goal here or in chat.\n\nTransfers and card changes need your approval on a separate review screen. Saying yes in chat does not approve an action.\n\nEverything uses fictional demo data. AI chat sends your messages and demo account context to NanoGPT.', 'help-buoy-outline');
   const showSettings = () => setInfo({
     title: 'Settings',
-    body: `Account holder: ${auth.displayName ?? 'John Doe'}\nUser ID: ${auth.userId ?? '�'}\nCurrency: SGD � Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.\n\nLog out ends your session and requires re-authentication.`,
+    body: `Account holder: ${auth.displayName ?? 'John Doe'}\nUser ID: ${auth.userId ?? '—'}\nCurrency: SGD · Singapore dollar\nAppearance: Light\nBalance visibility: ${bank.hidden ? 'Hidden' : 'Visible'}\n\nUse the eye icon on your balance card to change its visibility.\n\nReset demo restores the SGD 80,000.00 starting balance and clears demo transactions. It needs biometric verification like any transfer.\n\nLog out ends your session and requires re-authentication.`,
     icon: 'settings-outline',
     action: { label: 'Reset demo to starting balance', onPress: () => { setInfo(null); setResetVerifying(true); } },
   });
@@ -115,7 +115,7 @@ export default function BankApp() {
     if (!isAgentAction(action)) return { message: 'This action is not supported. Nothing was changed.' };
     if (action.type === 'update_savings_goal') {
       if (!bank.updateSavingsGoal(action.goal)) return { message: 'Your savings goal could not be updated. Check the goal name and target amount, then try again.' };
-      return { message: `Updated your savings goal �${action.goal.name}� to SGD ${formatMoney(action.goal.targetCents)}. Your saved amount remains SGD ${formatMoney(bank.savingsGoal.savedCents)}.` };
+      return { message: `Updated your savings goal “${action.goal.name}” to SGD ${formatMoney(action.goal.targetCents)}. Your saved amount remains SGD ${formatMoney(bank.savingsGoal.savedCents)}.` };
     }
     if (action.type !== 'open_page') {
       const pending = bank.proposeAction(action);
@@ -155,7 +155,7 @@ export default function BankApp() {
       <View pointerEvents="none" style={s.cardArc} /><View pointerEvents="none" style={[s.cardArc, { right: -100, top: -15 }]} />
       <View style={s.between}><Text style={s.cardBrand}>SAGA <Text style={{ fontWeight: '400', fontSize: 12 }}> VISA DEBIT</Text></Text><Icon name={bank.frozen ? 'snow-outline' : 'wifi-outline'} color="#e1e5e7" size={20} /></View>
       <View style={s.chip}><View style={s.chipLine} /><View style={[s.chipLine, { transform: [{ rotate: '90deg' }] }]} /></View>
-      <Text style={s.cardNumber}>����   ����   ����   4281</Text>
+      <Text style={s.cardNumber}>••••   ••••   ••••   4281</Text>
       <View style={s.between}><Text style={s.cardHolder}>JOHN DOE</Text><Text style={s.visa}>VISA</Text></View>
     </LinearGradient>;
   }
@@ -168,9 +168,9 @@ export default function BankApp() {
       {!narrow && <View style={[s.transaction, { paddingVertical: 7, borderBottomWidth: 0 }]}><Text style={[s.tableLabel, { flex: 1 }]}>TRANSACTION</Text><Text style={[s.tableLabel, { width: 146 }]}>DATE</Text><Text style={[s.tableLabel, { width: 110, textAlign: 'right' }]}>AMOUNT</Text></View>}
       {items.map((t: Transaction) => <View key={t.id} style={s.transaction}>
         <View style={[s.transactionIcon, { backgroundColor: t.background }]}><Icon name={t.icon} color={t.color} size={21} /></View>
-        <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={s.transactionName}>{t.name}</Text><Text numberOfLines={1} style={s.transactionCategory}>{narrow ? `${t.category} � ${t.date}` : t.category}</Text></View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={s.transactionName}>{t.name}</Text><Text numberOfLines={1} style={s.transactionCategory}>{narrow ? `${t.category} · ${t.date}` : t.category}</Text></View>
         {!narrow && <Text style={[s.transactionDate, { width: 146 }]}>{t.date}</Text>}
-        <Text style={[s.transactionAmount, !narrow && { width: 110 }, t.cents > 0 && { color: C.green }]}>{bank.hidden ? '����' : `${t.cents > 0 ? '+' : '-'}${formatMoney(Math.abs(t.cents))}`}</Text>
+        <Text style={[s.transactionAmount, !narrow && { width: 110 }, t.cents > 0 && { color: C.green }]}>{bank.hidden ? '••••' : `${t.cents > 0 ? '+' : '-'}${formatMoney(Math.abs(t.cents))}`}</Text>
       </View>)}
       {items.length === 0 && <View style={s.empty}><Icon name="search-outline" size={32} color={C.muted} /><Text style={s.panelTitle}>No matching transactions</Text><Text style={s.muted}>Try another name or choose a different filter.</Text></View>}
     </View>;
@@ -183,8 +183,8 @@ export default function BankApp() {
         <View style={s.sideNavigation}><Text style={s.navCaption}>YOUR EVERYDAY BANKING</Text>{nav.map(n => <Button key={n.key} onPress={n.action} style={[s.navItem, page === n.key && s.navActive]}><Icon name={n.icon} size={21} color={page === n.key ? C.red : '#77828a'} /><Text style={[s.navText, page === n.key && { color: C.red, fontWeight: '700' }]}>{n.title}</Text>{page === n.key && <View style={s.activeDot} />}</Button>)}
         <View style={s.navDivider} /><Button style={s.navItem} onPress={showHelp}><Icon name="help-buoy-outline" color={C.muted} size={21} /><Text style={s.navText}>Help & support</Text></Button><Button style={s.navItem} onPress={showSettings}><Icon name="settings-outline" color={C.muted} size={21} /><Text style={s.navText}>Settings</Text></Button></View>
         <View style={{ flex: 1, minHeight: 26 }} />
-        <View style={s.assistantPromo}><View style={s.sparkleBox}><Icon name="sparkles-outline" color={C.red} size={22} /></View><Text style={s.promoTitle}>{'A little help.\nA lot of possibility.'}</Text><Text style={s.promoBody}>Meet your everyday banking assistant.</Text><Button onPress={() => setChatOpen(true)} style={[s.inlineButton, { marginTop: 17 }]}><Text style={s.redLink}>Let�s talk</Text><Icon name="arrow-forward" size={17} color={C.red} /></Button></View>
-        <Button style={s.profile} onPress={() => openInfo('Hello, John', 'John Doe\nPersonal banking � Demo profile\n\nYou�re exploring a sample banking experience. No real account is connected.', 'person-circle-outline')}><View style={s.avatar}><Text style={s.avatarText}>JD</Text></View><View style={{ flex: 1 }}><Text style={s.profileName}>John Doe</Text><Text style={s.profileSub}>Personal account</Text></View><Icon name="chevron-forward" size={17} color={C.muted} /></Button>
+        <View style={s.assistantPromo}><View style={s.sparkleBox}><Icon name="sparkles-outline" color={C.red} size={22} /></View><Text style={s.promoTitle}>{'A little help.\nA lot of possibility.'}</Text><Text style={s.promoBody}>Meet your everyday banking assistant.</Text><Button onPress={() => setChatOpen(true)} style={[s.inlineButton, { marginTop: 17 }]}><Text style={s.redLink}>Let’s talk</Text><Icon name="arrow-forward" size={17} color={C.red} /></Button></View>
+        <Button style={s.profile} onPress={() => openInfo('Hello, John', 'John Doe\nPersonal banking · Demo profile\n\nYou’re exploring a sample banking experience. No real account is connected.', 'person-circle-outline')}><View style={s.avatar}><Text style={s.avatarText}>JD</Text></View><View style={{ flex: 1 }}><Text style={s.profileName}>John Doe</Text><Text style={s.profileSub}>Personal account</Text></View><Icon name="chevron-forward" size={17} color={C.muted} /></Button>
       </View>}
 
       <View style={s.workspace}>
@@ -205,11 +205,11 @@ export default function BankApp() {
                     <View style={s.between}><View style={s.row}><View style={s.heroIcon}><Icon name="wallet-outline" color="white" size={18} /></View><Text style={s.balanceLabel}>Total available balance</Text></View><Button style={s.eyeButton} label={bank.hidden ? 'Show balances' : 'Hide balances'} onPress={() => bank.setHidden(!bank.hidden)}><Icon name={bank.hidden ? 'eye-off-outline' : 'eye-outline'} color="white" size={21} /></Button></View>
                     <View style={[s.row, { alignItems: 'baseline', gap: 10, marginTop: 17 }]}><Text style={s.currency}>SGD</Text><Text style={[s.balance, { fontSize: narrow ? 37 : 45 }]}>{money(bank.balanceCents)}</Text></View>
                     <View style={[s.row, { gap: 7, marginTop: 10 }]}><Icon name="shield-checkmark-outline" color="#ffccd1" size={15} /><Text style={s.balanceHint}>A little peace of mind. Every day.</Text></View>
-                    <View style={s.balanceDivider} /><Button style={s.between} onPress={accountInfo}><View style={s.row}><Text style={s.accountLabel}>Saga Multiplier</Text><Text style={s.accountNumber}>���� 6821</Text></View><View style={s.row}><Text style={s.accountDetails}>Account details</Text><Icon name="arrow-forward" color="white" size={17} /></View></Button>
+                    <View style={s.balanceDivider} /><Button style={s.between} onPress={accountInfo}><View style={s.row}><Text style={s.accountLabel}>Saga Multiplier</Text><Text style={s.accountNumber}>•••• 6821</Text></View><View style={s.row}><Text style={s.accountDetails}>Account details</Text><Icon name="arrow-forward" color="white" size={17} /></View></Button>
                   </LinearGradient>
                 </View>
                 <View style={[s.secondaryColumn, columns && { flex: 1 }, !columns && { width: '100%', flex: undefined }]}>
-                  <View style={[s.panel, s.cardPanel]}><View style={[s.between, { marginBottom: 14 }]}><Text style={s.panelTitle}>Your everyday card</Text><Button onPress={() => router.replace('/cards')} label="View my card"><Icon name="arrow-forward" color={C.muted} size={19} /></Button></View>{renderCard()}<View style={[s.between, { marginTop: 13 }]}><View style={s.row}><View style={[s.statusDot, bank.frozen && { backgroundColor: '#7e94a4' }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Card frozen' : 'Active card'}</Text></View><Text style={s.mutedSmall}>Debit � SGD</Text></View></View>
+                  <View style={[s.panel, s.cardPanel]}><View style={[s.between, { marginBottom: 14 }]}><Text style={s.panelTitle}>Your everyday card</Text><Button onPress={() => router.replace('/cards')} label="View my card"><Icon name="arrow-forward" color={C.muted} size={19} /></Button></View>{renderCard()}<View style={[s.between, { marginTop: 13 }]}><View style={s.row}><View style={[s.statusDot, bank.frozen && { backgroundColor: '#7e94a4' }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Card frozen' : 'Active card'}</Text></View><Text style={s.mutedSmall}>Debit · SGD</Text></View></View>
                 </View>
               </View>
 
@@ -228,7 +228,7 @@ export default function BankApp() {
                   <View style={s.panel}>
                     <View style={s.between}><Text style={s.panelTitle}>A little closer</Text><View style={s.goalIcon}><Icon name="sunny-outline" size={23} color="#ba8544" /></View></View>
                     <Text style={s.goalTitle}>{bank.savingsGoal.name}</Text><Text style={s.muted}>Your next chapter starts with a little saving.</Text>
-                    <View style={[s.between, { marginTop: 24, flexWrap: 'wrap' }]}><Text style={s.goalAmount}>{bank.hidden ? '����' : `S$${formatMoney(bank.savingsGoal.savedCents)}`} <Text style={s.goalOf}>/ {bank.hidden ? '����' : `S$${formatMoney(bank.savingsGoal.targetCents)}`}</Text></Text><Text style={s.goalPercent}>{bank.hidden ? '��' : `${goalProgress.percent}%`}</Text></View>
+                    <View style={[s.between, { marginTop: 24, flexWrap: 'wrap' }]}><Text style={s.goalAmount}>{bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.savedCents)}`} <Text style={s.goalOf}>/ {bank.hidden ? '••••' : `S$${formatMoney(bank.savingsGoal.targetCents)}`}</Text></Text><Text style={s.goalPercent}>{bank.hidden ? '••' : `${goalProgress.percent}%`}</Text></View>
                     <View style={s.progressTrack}><View style={[s.progressFill, { width: bank.hidden ? '0%' : `${goalProgress.percent}%` }]} /></View>
                     <Text style={[s.muted, { marginTop: 10 }]}>{bank.hidden ? 'Savings amounts hidden' : goalProgress.remainingCents === 0 ? 'Goal reached!' : `S$${formatMoney(goalProgress.remainingCents)} still to go`}</Text>
                     <Button style={[s.inlineButton, { marginTop: 12, minHeight: 44 }]} onPress={() => setSavingsOpen(true)}><Text style={s.redLink}>Edit savings goal</Text><Icon name="arrow-forward" color={C.red} size={16} /></Button>
@@ -241,7 +241,7 @@ export default function BankApp() {
 
             {page === 'activity' && <><View style={[s.activitySummary, narrow && s.stack]}><View><Text style={s.muted}>Available in your account</Text><Text style={s.summaryAmount}>SGD {money(bank.balanceCents)}</Text></View><Button style={s.primaryButton} onPress={() => setTransferOpen(true)}><Icon name="paper-plane-outline" size={18} color="white" /><Text style={s.primaryText}>Send money</Text></Button></View>{renderTransactions({ expanded: true })}</>}
 
-            {page === 'cards' && <View style={[s.grid, !columns && s.stack]}><View style={[s.panel, { flex: columns ? 1 : undefined, maxWidth: columns ? 510 : undefined }]}><View style={[s.between, { marginBottom: 22 }]}><Text style={s.panelTitle}>Saga Visa Debit</Text><View style={s.demoBadge}><Text style={s.demoText}>DEMO CARD</Text></View></View>{renderCard({ large: true })}<View style={[s.row, { marginVertical: 24 }]}><View style={[s.statusDot, bank.frozen && { backgroundColor: C.muted }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Your card is temporarily frozen' : 'Your card is active and ready'}</Text></View><Button style={[s.secondaryButton, { marginBottom: 12 }]} onPress={() => handleAgentAction({ type: 'prepare_card_change', frozen: !bank.frozen })}><Icon name={bank.frozen ? 'sunny-outline' : 'snow-outline'} color={C.red} size={21} /><Text style={s.redLink}>{bank.frozen ? 'Unfreeze card' : 'Freeze card'}</Text></Button><Text style={[s.mutedSmall, { lineHeight: 20 }]}>Review and approve card changes on a separate screen. You can request an unfreeze anytime.</Text></View><View style={[s.panel, { flex: columns ? 1 : undefined, alignSelf: 'stretch' }]}><Text style={s.panelTitle}>Card details</Text>{[['Cardholder', 'John Doe'], ['Card number', '���� ���� ���� 4281'], ['Linked account', 'Saga Multiplier � 6821'], ['Card type', 'Visa Debit'], ['Status', bank.frozen ? 'Frozen' : 'Active']].map(([label, value]) => <View key={label} style={s.detailRow}><Text style={s.muted}>{label}</Text><Text style={s.detailValue}>{value}</Text></View>)}<View style={[s.row, { marginTop: 24 }]}><Icon name="shield-checkmark-outline" color={C.green} /><Text style={[s.muted, { flex: 1 }]}>Only sample details are shown in this demo.</Text></View></View></View>}
+            {page === 'cards' && <View style={[s.grid, !columns && s.stack]}><View style={[s.panel, { flex: columns ? 1 : undefined, maxWidth: columns ? 510 : undefined }]}><View style={[s.between, { marginBottom: 22 }]}><Text style={s.panelTitle}>Saga Visa Debit</Text><View style={s.demoBadge}><Text style={s.demoText}>DEMO CARD</Text></View></View>{renderCard({ large: true })}<View style={[s.row, { marginVertical: 24 }]}><View style={[s.statusDot, bank.frozen && { backgroundColor: C.muted }]} /><Text style={s.cardStatus}>{bank.frozen ? 'Your card is temporarily frozen' : 'Your card is active and ready'}</Text></View><Button style={[s.secondaryButton, { marginBottom: 12 }]} onPress={() => handleAgentAction({ type: 'prepare_card_change', frozen: !bank.frozen })}><Icon name={bank.frozen ? 'sunny-outline' : 'snow-outline'} color={C.red} size={21} /><Text style={s.redLink}>{bank.frozen ? 'Unfreeze card' : 'Freeze card'}</Text></Button><Text style={[s.mutedSmall, { lineHeight: 20 }]}>Review and approve card changes on a separate screen. You can request an unfreeze anytime.</Text></View><View style={[s.panel, { flex: columns ? 1 : undefined, alignSelf: 'stretch' }]}><Text style={s.panelTitle}>Card details</Text>{[['Cardholder', 'John Doe'], ['Card number', '•••• •••• •••• 4281'], ['Linked account', 'Saga Multiplier · 6821'], ['Card type', 'Visa Debit'], ['Status', bank.frozen ? 'Frozen' : 'Active']].map(([label, value]) => <View key={label} style={s.detailRow}><Text style={s.muted}>{label}</Text><Text style={s.detailValue}>{value}</Text></View>)}<View style={[s.row, { marginTop: 24 }]}><Icon name="shield-checkmark-outline" color={C.green} /><Text style={[s.muted, { flex: 1 }]}>Only sample details are shown in this demo.</Text></View></View></View>}
           </View>
         </ScrollView>
         <Button onPress={() => setChatOpen(true)} label="Open AI chat" style={[s.floatingChat, { bottom: desktop ? 26 : 88 + insets.bottom }]}><Icon name="sparkles" color="white" size={20} />{!narrow && <Text style={s.floatingChatText}>Ask Saga</Text>}<View style={s.onlineDot} /></Button>
