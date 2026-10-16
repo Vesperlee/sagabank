@@ -84,7 +84,7 @@ What each source file is for. Most files also have a header comment with more de
 |---|---|
 | `chat.ts` | `/api/chat` handler: planner tools and system prompt, tool-call interpretation, validator orchestration (reviewer for transfers, recurring transfers, card changes and stock orders), rate limit |
 | `conversationAudit.ts` | Conversation audit trail for critical actions, blocked inputs and approval decisions (`dcta:conversation-audit`, or a local JSONL file), redaction, and the `/api/conversation-audit` handlers (POST decision, GET recent entries) |
-| `market/hours.ts` | US market hours in New York time, NYSE holidays through 2027, "closed, reopens at…" message |
+| `market/hours.ts` | Demo market hours: 24/7 by default; with `MARKET_HOURS=nyse`, US hours in New York time, NYSE holidays through 2027, "closed, reopens at…" message |
 | `market/simulated.ts` | The 10 fictional companies, deterministic prices, demo USD/SGD rate, market snapshot |
 | `market/quotes.ts` | Signed quotes (`issueQuote`, `verifyQuote`) and `checkStockOrder`, used by the gateway before Face ID and at redeem |
 | `market/orders.ts` | Sizes a requested order at a quote and checks balance / holdings (shared by planner and reviewer) |

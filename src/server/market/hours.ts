@@ -1,5 +1,11 @@
 /**
- * US stock market hours (NYSE / Nasdaq regular session).
+ * Demo market hours.
+ *
+ * By default the demo market is open 24/7, so stock orders can be tried at
+ * any time: prices move continuously and "today" starts at midnight New York
+ * time.  Set MARKET_HOURS=nyse on the server for the real US session below.
+ *
+ * US stock market hours (NYSE / Nasdaq regular session), MARKET_HOURS=nyse:
  *
  * Open Monday–Friday 09:30–16:00 America/New_York, except full-day NYSE
  * holidays.  Times are computed in New York time with Intl, so daylight
@@ -49,12 +55,20 @@ function nyWallClockToUtc(date: string, minutes: number): number {
   throw new RangeError(`No such New York time on ${date}.`);
 }
 
+/** True unless the server sets MARKET_HOURS=nyse (real NYSE hours). */
+export function isAlwaysOpen(): boolean {
+  const mode = typeof process === 'undefined' ? undefined : process.env.MARKET_HOURS;
+  return mode?.trim().toLowerCase() !== 'nyse';
+}
+
 export type MarketStatus =
-  | { open: true; closesAt: number }
+  | { open: true; closesAt: number; alwaysOpen?: true }
   | { open: false; opensAt: number; message: string };
 
 /** Whether the market is open at `now`, and when it next opens or closes. */
 export function marketStatus(now: number): MarketStatus {
+  // 24/7: never closes; closesAt is a rolling day ahead for clients that show it.
+  if (isAlwaysOpen()) return { open: true, closesAt: now + DAY_MS, alwaysOpen: true };
   const today = nyTime(now);
   if (isTradingDay(today) && today.minutes >= OPEN_MINUTES && today.minutes < CLOSE_MINUTES) {
     return { open: true, closesAt: nyWallClockToUtc(today.date, CLOSE_MINUTES) };
@@ -74,6 +88,8 @@ export function marketStatus(now: number): MarketStatus {
 
 /** Start of the most recent session at or before `now` (for daily price change). */
 export function lastSessionOpen(now: number): number {
+  // 24/7: the "session" is the current New York day, from midnight.
+  if (isAlwaysOpen()) return nyWallClockToUtc(nyTime(now).date, 0);
   let probe = now;
   for (let i = 0; i < 14; i++, probe -= DAY_MS) {
     const day = nyTime(probe);

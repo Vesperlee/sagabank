@@ -183,6 +183,10 @@ export const SAFE_REFUSAL_MESSAGE =
 export const OUT_OF_SCOPE_MESSAGE =
   'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.';
 
+/** The same fixed refusal for a message written in Chinese (simplified, and traditional). */
+export const OUT_OF_SCOPE_MESSAGE_ZH = '我只能协助处理银行相关的事务，例如转账、付款、查询余额、投资和订阅。';
+export const OUT_OF_SCOPE_MESSAGE_ZH_HANT = '我只能協助處理銀行相關的事務，例如轉賬、付款、查詢餘額、投資和訂閱。';
+
 /**
  * The four classifier categories.  `out_of_scope` is new in stage 2.
  * The webapp reads `category` to decide how to render the reply.

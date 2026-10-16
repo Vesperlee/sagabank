@@ -4,8 +4,9 @@
  * Prices are a deterministic function of time (a few smooth waves per
  * symbol, phase-shifted by a hash of the symbol), so every server instance
  * computes the same price without shared state and tests are repeatable.
- * Prices only move during trading hours: while the market is closed they
- * stay at the last close.  The USD/SGD rate is a fixed demo rate with a slow
+ * Prices only move during trading hours (all the time with the default 24/7
+ * demo hours, see hours.ts): while the market is closed they stay at the
+ * last close.  The USD/SGD rate is a fixed demo rate with a slow
  * daily drift.  Nothing here is real market data.
  */
 import { lastSessionOpen, lastTradingMoment, marketStatus, type MarketStatus } from './hours';

@@ -4,6 +4,8 @@
  * reviewer (stock orders and recurring transfers) and the approval controller.
  */
 process.env.BIOMETRIC_STORE = 'local';
+// Most tests here cover real NYSE hours; the default 24/7 demo hours are tested at the end.
+process.env.MARKET_HOURS = 'nyse';
 
 import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
@@ -372,4 +374,34 @@ test('the reviewer is told that a stated purpose such as "for lunch" is the tran
   assert.match(reviewPrompt, /"for lunch" → "lunch"/);
   assert.equal(body.action.transfer.note, 'lunch');
   assert.equal(body.validation.outcome, 'verified');
+});
+
+// ── Default 24/7 demo hours ──────────────────────────────────────────────
+
+test('by default the demo market is open 24/7: weekends, holidays and nights, with prices moving and quotes issued', async () => {
+  delete process.env.MARKET_HOURS;
+  try {
+    const thanksgiving = Date.parse('2026-11-26T15:00:00Z');
+    const night = Date.parse('2026-10-14T06:00:00Z'); // 02:00 New York
+    for (const at of [WEEKEND, thanksgiving, night, OPEN]) {
+      const status = marketStatus(at);
+      assert.equal(status.open, true);
+      assert.equal((status as { alwaysOpen?: true }).alwaysOpen, true);
+    }
+    const mrln = findCompany('MRLN')!;
+    assert.notEqual(currentPrice(mrln, WEEKEND), currentPrice(mrln, WEEKEND + 7 * 60_000), 'prices move on weekends');
+    // "Today" starts at midnight New York time (04:00 UTC in October).
+    const snapshot = marketSnapshot(WEEKEND);
+    assert.ok(snapshot.status.open);
+    const stock = snapshot.stocks.find(s => s.symbol === 'MRLN')!;
+    assert.equal(stock.priceUsdCents, currentPrice(mrln, WEEKEND));
+    assert.equal(stock.sparkline[0], currentPrice(mrln, Date.parse('2026-10-17T04:00:00Z')));
+    const quote = await createQuoteHandler({ authenticate: signedIn, secret: () => SECRET, now: () => WEEKEND })(postQuote('MRLN'));
+    assert.equal(quote.status, 200);
+    assert.equal(checkStockOrder(order({}, WEEKEND), 'redeem', WEEKEND + 10_000, SECRET), null);
+    process.env.MARKET_HOURS = ' NYSE ';
+    assert.equal(marketStatus(WEEKEND).open, false, 'MARKET_HOURS=nyse restores real hours');
+  } finally {
+    process.env.MARKET_HOURS = 'nyse';
+  }
 });

@@ -102,7 +102,8 @@ Failures are `{ ok: false, reason: GatewayFailure }`. Status codes:
 ## Market (simulated US stocks)
 
 Both routes need a session. The market lists 10 fictional companies (`src/server/market/simulated.ts`);
-prices are deterministic, move only during US trading hours, and the USD/SGD rate is a demo rate.
+prices are deterministic, move only while the market is open (24/7 by default; real US trading hours with
+`MARKET_HOURS=nyse`), and the USD/SGD rate is a demo rate.
 
 ### `GET /api/market/stocks` (`src/server/market/http.ts`)
 Returns `{ ok: true, status, fxRateMicros, simulated: true, stocks }`:
@@ -173,6 +174,7 @@ Response `200 { entries: ConversationAuditEntry[] }`. `limit` defaults to 100, a
 | `DEMO_MOCK_BIOMETRIC` | Allows the WebCrypto mock signer |
 | `QUOTE_SIGNING_SECRET` | Signs stock quotes (≥ 32 random characters). Without it, quotes and stock orders are refused |
 | `BIOMETRIC_KEYSTORE_PATH`, `BIOMETRIC_AUDIT_PATH` | Local (non-Redis) gateway storage |
+| `MARKET_HOURS` | Unset (default): the demo market is open 24/7. `nyse`: real NYSE hours and holidays |
 | `CONVERSATION_AUDIT_PATH` | Local (non-Redis) conversation audit file (default `.data/conversation-audit.jsonl`) |
 
 Client-side: `EXPO_PUBLIC_API_BASE_URL` (`src/lib/apiBase.ts`) is inlined at build time

@@ -19,8 +19,8 @@
  * text for non-banking requests.
  */
 
-import { NON_WORD_CHARS, toSimplified } from './chineseText';
-import { OUT_OF_SCOPE_MESSAGE, type AgentCategory } from './config';
+import { CJK_CHAR, NON_WORD_CHARS, toSimplified } from './chineseText';
+import { OUT_OF_SCOPE_MESSAGE, OUT_OF_SCOPE_MESSAGE_ZH, OUT_OF_SCOPE_MESSAGE_ZH_HANT, type AgentCategory } from './config';
 
 /**
  * Banking-related keywords.  If ANY of these appear in the (already
@@ -35,6 +35,11 @@ const BANKING_KEYWORDS: readonly string[] = [
   'balance', 'account', 'money', 'transfer', 'send', 'pay', 'payment',
   'deposit', 'withdraw', 'withdrawal', 'funds', 'cash', 'dollar', 'sgd',
   'amount', 'transaction', 'transactions',
+
+  // Spending / income / statements
+  'spend', 'spent', 'spending', 'expense', 'expenses', 'purchase', 'purchases',
+  // ('fee' and 'bill' alone would also match "feel", "coffee" and "billion".)
+  'refund', 'bills', 'fees', 'statement', 'income', 'salary',
 
   // Recipients / payees
   'recipient', 'payee', 'send money to', 'pay to',
@@ -76,6 +81,10 @@ const CHINESE_BANKING_KEYWORDS: readonly string[] = [
   // Money / accounts
   '余额', '余', '账户', '账号', '户口', '钱', '新币', '新加坡元', '元', '块', '金额',
   '存款', '取款', '提款', '收入', '支出', '工资', '账单',
+  // Spending / income / statements
+  '开销', '开支', '花费', '花销', '花了', '花钱', '消费', '费用', '话费', '缴费', '扣款', '手续费',
+  '收支', '进账', '入账', '账目', '对账单', '月结单', '总结', '汇总', '概括',
+  '购物', '购买', '退款', '利息', '汇率',
   // Transfers / payments
   '转账', '转', '汇款', '汇', '付款', '支付', '付钱', '收款', '定期', '每月', '每周', '每两周',
   // Cards
@@ -118,6 +127,12 @@ export function isShortReply(text: string): boolean {
  * @param flaggedBySanitiser — whether the stage-1 sanitiser flagged this input
  * @returns the category and, if out_of_scope/flagged, the fixed refusal message
  */
+/** The fixed refusal in the message's language: Chinese (simplified or traditional) or English. */
+export function outOfScopeMessage(text: string): string {
+  if (!CJK_CHAR.test(text)) return OUT_OF_SCOPE_MESSAGE;
+  return toSimplified(text) === text ? OUT_OF_SCOPE_MESSAGE_ZH : OUT_OF_SCOPE_MESSAGE_ZH_HANT;
+}
+
 export function classifyScope(
   sanitisedInput: string,
   flaggedBySanitiser: boolean,
@@ -125,7 +140,7 @@ export function classifyScope(
   // If the stage-1 sanitiser flagged the input, route to out_of_scope
   // with the "flagged" category so the webapp can log/display it differently.
   if (flaggedBySanitiser) {
-    return { category: 'flagged', message: OUT_OF_SCOPE_MESSAGE };
+    return { category: 'flagged', message: outOfScopeMessage(sanitisedInput) };
   }
 
   const lower = sanitisedInput.toLowerCase();
@@ -142,5 +157,5 @@ export function classifyScope(
   }
 
   // No banking keywords found — out of scope.
-  return { category: 'out_of_scope', message: OUT_OF_SCOPE_MESSAGE };
+  return { category: 'out_of_scope', message: outOfScopeMessage(sanitisedInput) };
 }

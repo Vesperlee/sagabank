@@ -3,7 +3,7 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage, type Crit
 import { formatMoney, parseAmountToCents, RECURRENCE_TYPES, validateRecurringTransfer, validateTransfer, type RecurrenceType } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { CHAT_TRANSACTION_LIMIT, isBankNotification, isChatTransaction, isSavingsGoal, type BankNotification, type ChatTransaction, type SavingsGoal } from '../lib/demoData';
-import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, CJK_CHAR, toSimplified, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, redactSensitive, type AgentCategory } from '../lib/security';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, CJK_CHAR, toSimplified, logSecurityEvent, logValidatorEvent, getSessionId, outOfScopeMessage, redactSensitive, type AgentCategory } from '../lib/security';
 import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
 import { reviewPlannerDraft, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
 import { checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
@@ -924,13 +924,15 @@ export function createChatHandler(options: HandlerOptions = {}) {
         sessionId,
         sanitizeResult.patterns,
       );
+      // A fixed refusal in the message's language (English or Chinese).
+      const refusal = outOfScopeMessage(lastUserMessage.content);
       const auditId = await auditBlocked({
-        layer: 'input_sanitization', reason: sanitizeResult.reason, reply: OUT_OF_SCOPE_MESSAGE,
+        layer: 'input_sanitization', reason: sanitizeResult.reason, reply: refusal,
         ...(sanitizeResult.patterns?.length ? { patterns: sanitizeResult.patterns } : {}),
       });
       // Route flagged input to out_of_scope with a fixed refusal.
       // Never return LLM-generated text for flagged input.
-      return json({ reply: OUT_OF_SCOPE_MESSAGE, category: 'flagged', auditId });
+      return json({ reply: refusal, category: 'flagged', auditId });
     }
     // Replace the raw user message with the sanitised version.
     lastUserMessage.content = sanitizeResult.sanitized;
@@ -956,7 +958,8 @@ export function createChatHandler(options: HandlerOptions = {}) {
         sanitizeResult.sanitized,
         sessionId,
       );
-      const reply = scope.message ?? OUT_OF_SCOPE_MESSAGE;
+      // Language follows the user's own message, not the assistant question it may answer.
+      const reply = outOfScopeMessage(sanitizeResult.sanitized);
       const auditId = await auditBlocked({ layer: 'scope_enforcement', reason: `category:${scope.category}`, reply });
       return json({ reply, category: scope.category, auditId });
     }

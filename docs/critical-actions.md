@@ -28,7 +28,9 @@ Applies only when the action starts in chat. Each step can end the request:
    and control characters stripped, known prompt-injection patterns flagged. Flagged input
    gets a fixed refusal and never reaches the LLM.
 3. **Scope check** (`src/lib/security/scopeEnforcer.ts`): keyword classifier with English and Chinese
-   (simplified and traditional) banking keywords; non-banking input gets a fixed refusal. If the
+   (simplified and traditional) banking keywords, including spending, expense and statement words
+   (spend, expenses, 开销, 消费, 话费, 总结…); non-banking input gets a fixed refusal, in Chinese when
+   the message is in Chinese (`OUT_OF_SCOPE_MESSAGE_ZH`, traditional `_ZH_HANT`). If the
    assistant's previous message asked a question (`?` or `？`), it's classified together with the reply,
    so short answers like "25" stay in scope. A bare yes/no ("yes", "是的", "取消") answering the assistant
    is in scope too; it can never approve anything.
@@ -155,5 +157,7 @@ Stock orders follow the same four stages, with one addition: **the price is fixe
   *same* signed price, but may not switch it to another stock.
 - **Limits.** Buys can't exceed the balance and are subject to the same 50% denial and frequency freeze as
   transfers. Sells can't exceed holdings; the ledger, approval controller and chat each check this.
-- **Market closed.** Orders are refused with the reopening time in New York and Singapore time. NYSE
-  holidays are listed through 2027; early 1 pm closes are treated as full days.
+- **Market hours.** The demo market is open 24/7 by default, so orders can be tried at any time.
+  With `MARKET_HOURS=nyse` on the server it follows real NYSE hours: orders are refused with the
+  reopening time in New York and Singapore time. NYSE holidays are listed through 2027; early 1 pm
+  closes are treated as full days.

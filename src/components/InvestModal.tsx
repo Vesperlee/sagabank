@@ -322,7 +322,7 @@ function StatusBanner({ status, fxRateMicros }: { status: MarketSnapshot['status
     <View style={[styles.banner, status.open ? styles.bannerOpen : styles.bannerClosed]}>
       <Ionicons name={status.open ? 'radio-button-on' : 'moon-outline'} size={15} color={status.open ? '#28886a' : '#8a6d1f'} />
       <Text style={styles.bannerText}>
-        {status.open ? 'US market open' : status.message}
+        {status.open ? (status.alwaysOpen ? 'Market open 24/7 (demo hours)' : 'US market open') : status.message}
         {`  ·  1 USD = ${formatFxRate(fxRateMicros)} SGD (demo rate)`}
       </Text>
     </View>

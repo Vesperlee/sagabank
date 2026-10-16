@@ -7,7 +7,7 @@ import { apiUrl } from './apiBase';
 import { reportUnauthorized, sessionHeaders } from './auth/sessionToken';
 
 export type MarketStatus =
-  | { open: true; closesAt: number }
+  | { open: true; closesAt: number; alwaysOpen?: true }
   | { open: false; opensAt: number; message: string };
 
 export type StockSnapshot = {
