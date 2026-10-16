@@ -1,0 +1,7 @@
+# Tells editors (VS Code with the EditorConfig extension, JetBrains, Visual Studio, ...)
+# to read and save every file as UTF-8.  Opening a file in another encoding and
+# saving it again is what turned "••••" into "����" in BankApp.tsx.
+root = true
+
+[*]
+charset = utf-8
