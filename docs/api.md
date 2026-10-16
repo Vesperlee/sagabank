@@ -23,6 +23,7 @@ Request (`Content-Type: application/json`):
   savingsGoal?: SavingsGoal;       // see src/lib/demoData.ts
   notifications?: BankNotification[];
   recentTransfers?: { amountCents: number; timestamp: number }[]; // for the frequency check
+  transactions?: { name: string; category: string; date: string; cents: number }[]; // newest Home / Activity rows (max 30), for "what are my recent transactions?"
   inputMode?: 'text' | 'voice';    // 'voice' for a live speech transcript (audit trail only)
 }
 ```
@@ -152,6 +153,14 @@ Needs `X-Session-Token`.
 Response `200 { recorded: boolean }` (`false` when the store could not be written; the
 decision itself is never affected). `400` for an unknown auditId format or a status that
 does not fit the decision, `401` without a session.
+
+### `GET /api/conversation-audit?limit=100`
+
+Used by the web log viewer (Settings, "(Admin show logs)"). Needs `X-Session-Token`.
+Returns only the signed-in user's own entries, newest first.
+
+Response `200 { entries: ConversationAuditEntry[] }`. `limit` defaults to 100, at most 200.
+`401` without a session, `503` when the audit store cannot be read.
 
 ## Server environment variables
 

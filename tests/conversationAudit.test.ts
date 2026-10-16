@@ -12,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createChatHandler } from '../src/server/chat';
 import {
-  auditSafe, CONVERSATION_AUDIT_KEY, createConversationAuditHandler, FileConversationAuditStore, MemoryConversationAuditStore,
+  auditSafe, CONVERSATION_AUDIT_KEY, createConversationAuditHandler, createConversationAuditListHandler, FileConversationAuditStore, MemoryConversationAuditStore,
   RedisConversationAuditStore, selectConversationAuditStore,
   type BlockedInputAudit, type ConversationAuditEntry, type ConversationAuditStore, type CriticalActionAudit,
 } from '../src/server/conversationAudit';
@@ -166,7 +166,7 @@ test('ordinary questions are not audited', async () => {
 });
 
 test('a failing audit store logs a warning and never blocks chat', async () => {
-  const broken: ConversationAuditStore = { append: async () => { throw new Error('Audit store timed out.'); }, find: async () => [] };
+  const broken: ConversationAuditStore = { append: async () => { throw new Error('Audit store timed out.'); }, find: async () => [], recent: async () => [] };
   const warnings: string[] = [];
   const original = console.warn;
   console.warn = (line: string) => { warnings.push(String(line)); };
@@ -246,4 +246,58 @@ test('store selection: Redis when configured, a local file without it, fail clos
   assert.equal(selectConversationAuditStore({}, fake).kind, 'local');
   assert.equal(selectConversationAuditStore({ UPSTASH_REDIS_REST_URL: 'https://x', UPSTASH_REDIS_REST_TOKEN: 't', BIOMETRIC_STORE: 'local' }, fake).kind, 'local');
   assert.equal(selectConversationAuditStore({ UPSTASH_REDIS_REST_URL: 'https://x' }, fake).kind, 'unavailable');
+});
+
+const owned = (auditId: string, n: number, userId: string): ConversationAuditEntry => ({ ...decision(auditId, n), userId });
+
+test("recent(): each store returns only that user's newest entries, newest first", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'conv-audit-'));
+  try {
+    const stores: ConversationAuditStore[] = [
+      new MemoryConversationAuditStore(),
+      new RedisConversationAuditStore(new FakeRedis()),
+      new FileConversationAuditStore(path.join(dir, 'audit.jsonl')),
+    ];
+    for (const store of stores) {
+      for (let i = 0; i < 6; i++) await store.append(owned(`a${i}`, i, i % 3 === 0 ? 'someone-else' : 'demo-user'));
+      assert.deepEqual((await store.recent('demo-user', 10)).map(e => e.auditId), ['a5', 'a4', 'a2', 'a1']);
+      assert.deepEqual((await store.recent('demo-user', 2)).map(e => e.auditId), ['a5', 'a4']);
+      assert.deepEqual(await store.recent('nobody', 10), []);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("GET /api/conversation-audit lists the signed-in user's own entries, capped, and fails closed", async () => {
+  const audit = new MemoryConversationAuditStore();
+  for (let i = 0; i < 250; i++) await audit.append(owned(`a${i}`, i, 'demo-user'));
+  await audit.append(owned('theirs', 999, 'someone-else'));
+  const handler = createConversationAuditListHandler({ authenticate: async () => ({ userId: 'demo-user' }), audit: () => audit });
+  const get = (query = '') => handler(new Request(`http://localhost/api/conversation-audit${query}`));
+
+  const response = await get('?limit=3');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual((await response.json()).entries.map((e: ConversationAuditEntry) => e.auditId), ['a249', 'a248', 'a247']);
+  assert.equal((await (await get()).json()).entries.length, 100, 'default limit');
+  assert.equal((await (await get('?limit=5000')).json()).entries.length, 200, 'capped');
+  assert.equal((await (await get('?limit=abc')).json()).entries.length, 100);
+  assert.ok(!(await (await get('?limit=200')).json()).entries.some((e: ConversationAuditEntry) => e.userId !== 'demo-user'), "never another user's entries");
+
+  const anonymous = createConversationAuditListHandler({ authenticate: async () => null, audit: () => audit });
+  assert.equal((await anonymous(new Request('http://localhost/api/conversation-audit'))).status, 401);
+  assert.equal((await handler(new Request('http://localhost/api/conversation-audit', { method: 'POST' }))).status, 405);
+
+  const broken: ConversationAuditStore = { append: async () => undefined, find: async () => [], recent: async () => { throw new Error('Audit store timed out.'); } };
+  const failing = createConversationAuditListHandler({ authenticate: async () => ({ userId: 'demo-user' }), audit: () => broken });
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const failed = await failing(new Request('http://localhost/api/conversation-audit'));
+    assert.equal(failed.status, 503);
+    assert.match((await failed.json()).error, /could not be read/);
+  } finally {
+    console.warn = originalWarn;
+  }
 });

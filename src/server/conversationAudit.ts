@@ -28,6 +28,9 @@
  *
  * Auditing never decides anything: a failed write logs a warning and chat
  * carries on (recordConversationAudit).
+ *
+ * GET /api/conversation-audit lists the signed-in user's own recent entries
+ * for the web log viewer (Settings, "(Admin show logs)").
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -93,6 +96,8 @@ export interface ConversationAuditStore {
   append(entry: ConversationAuditEntry): Promise<void>;
   /** Every entry with this auditId, oldest first. */
   find(auditId: string): Promise<ConversationAuditEntry[]>;
+  /** The newest `limit` entries recorded for this user, newest first. */
+  recent(userId: string, limit: number): Promise<ConversationAuditEntry[]>;
 }
 
 /** Keys whose values are credentials or signed tokens: never stored. */
@@ -144,6 +149,9 @@ export class MemoryConversationAuditStore implements ConversationAuditStore {
   async find(auditId: string) {
     return this.entries.filter(e => e.auditId === auditId);
   }
+  async recent(userId: string, limit: number) {
+    return this.entries.filter(e => e.userId === userId).slice(-limit).reverse();
+  }
 }
 
 /** Newest first, capped, like the biometric audit list (dcta:audit). */
@@ -158,10 +166,16 @@ export class RedisConversationAuditStore implements ConversationAuditStore {
     await this.call(() => this.redis.lpush(this.key, JSON.stringify(entry)));
     await this.call(() => this.redis.ltrim(this.key, 0, max - 1));
   }
-  async find(auditId: string) {
+  private async all(): Promise<ConversationAuditEntry[]> {
     const raw = await this.call(() => this.redis.lrange(this.key, 0, -1));
     if (!Array.isArray(raw)) throw new StoreUnavailableError('Audit store returned an unexpected value.');
-    return raw.map(v => parseJson<ConversationAuditEntry>(v)).filter((e): e is ConversationAuditEntry => e?.auditId === auditId).reverse();
+    return raw.map(v => parseJson<ConversationAuditEntry>(v)).filter((e): e is ConversationAuditEntry => !!e && typeof e === 'object');
+  }
+  async find(auditId: string) {
+    return (await this.all()).filter(e => e.auditId === auditId).reverse();
+  }
+  async recent(userId: string, limit: number) {
+    return (await this.all()).filter(e => e.userId === userId).slice(0, limit);
   }
 }
 
@@ -176,15 +190,20 @@ export class FileConversationAuditStore implements ConversationAuditStore {
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     writeFileSync(this.filePath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
   }
-  async find(auditId: string) {
+  private all(): ConversationAuditEntry[] {
     return this.lines().flatMap(line => {
       try {
-        const entry = JSON.parse(line) as ConversationAuditEntry;
-        return entry.auditId === auditId ? [entry] : [];
+        return [JSON.parse(line) as ConversationAuditEntry];
       } catch {
         return [];
       }
     });
+  }
+  async find(auditId: string) {
+    return this.all().filter(e => e.auditId === auditId);
+  }
+  async recent(userId: string, limit: number) {
+    return this.all().filter(e => e.userId === userId).slice(-limit).reverse();
   }
 }
 
@@ -203,7 +222,7 @@ export function selectConversationAuditStore(
   if (url && token) {
     return { kind: 'redis', store: new RedisConversationAuditStore((makeRedis ?? ((u, t) => createUpstashClient(u, t, REDIS_TIMEOUT_MS)))(url, token)) };
   }
-  if (mode === 'redis' || url || token) return { kind: 'unavailable', store: { append: async () => unavailable(), find: async () => unavailable() } };
+  if (mode === 'redis' || url || token) return { kind: 'unavailable', store: { append: async () => unavailable(), find: async () => unavailable(), recent: async () => unavailable() } };
   return local();
 }
 
@@ -293,5 +312,38 @@ export function createConversationAuditHandler(options: DecisionHandlerOptions =
       status: b.status as ApprovalStatus,
     });
     return json({ recorded });
+  };
+}
+
+// ── GET /api/conversation-audit: the web log viewer lists recent entries ──
+
+const DEFAULT_LIST_LIMIT = 100;
+const MAX_LIST_LIMIT = 200;
+
+/**
+ * Lists the signed-in user's own audit entries, newest first, for the log
+ * viewer in Settings.  Read-only.  Entries are already redacted when saved.
+ * `?limit=` caps the count (default 100, at most 200).
+ */
+export function createConversationAuditListHandler(options: Omit<DecisionHandlerOptions, 'now'> = {}) {
+  const authenticate = options.authenticate ?? authenticateRequest;
+  const audit = options.audit ?? defaultConversationAuditStore;
+  return async function GET(request: Request): Promise<Response> {
+    if (request.method !== 'GET') return json({ error: 'Use GET.' }, 405);
+    let auth: Authenticated | null;
+    try {
+      auth = await authenticate(request);
+    } catch {
+      return json({ error: 'Your sign-in could not be checked. Please try again shortly.' }, 503);
+    }
+    if (!auth) return unauthenticated();
+    const asked = Number.parseInt(new URL(request.url).searchParams.get('limit') ?? '', 10);
+    const limit = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_LIST_LIMIT) : DEFAULT_LIST_LIMIT;
+    try {
+      return json({ entries: await audit().recent(auth.userId, limit) });
+    } catch (err) {
+      console.warn(JSON.stringify({ level: 'audit', error: 'conversation_audit_read_failed', detail: (err as Error).message }));
+      return json({ error: 'The audit log could not be read. Please try again shortly.' }, 503);
+    }
   };
 }

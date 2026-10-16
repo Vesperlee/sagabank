@@ -21,6 +21,8 @@ What each source file is for. Most files also have a header comment with more de
 | `RecurringTransferModal.tsx` | Same flow for weekly / biweekly / monthly transfers, plus a list of existing schedules with a Cancel button |
 | `InvestModal.tsx` | Invest: market status, portfolio, fictional stock list, buy/sell in SGD, USD or shares with live conversion, signed-quote review with countdown, Face ID, `commitWithReceipt` |
 | `ActionApprovalModal.tsx` | The separate approval screen for chat-prepared critical actions. Shows the exact request, a countdown, and Approve / Reject |
+| `AuditLogModal.tsx` | Web only, Settings → "(Admin show logs)": read-only viewer of the signed-in user's conversation audit trail, grouped by auditId, for reviewers |
+| `SpendingChart.tsx` | Activity page ("View all"): donut chart of money out by type with each share, amount and count (`react-native-svg`) |
 | `BiometricChallengeModal.tsx` | Face ID / fingerprint step. Calls `useBiometric().authenticate(label, draft)` and returns `{ success, reason, receipt }` |
 | `ChatModal.tsx` | "Ask digi" chat: sends history and demo context to `/api/chat`, renders replies, passes actions to `onAction`, and handles voice |
 | `SavingsGoalModal.tsx` | Edit savings goal name and target (metadata only, no money moves) |
@@ -48,7 +50,8 @@ What each source file is for. Most files also have a header comment with more de
 | `validatorRouting.ts` | Sorts replies into `out_of_scope` / `flagged` / `response` / `read_only_action` / `non_critical_action` / `critical_action`. Only the last one is validated |
 | `validatorClient.tsx` | Client-side types for the `validation` field of a chat reply |
 | `chatCommands.ts` | Deterministic answers for common chat requests (no LLM): navigation, unfreeze, notification summaries |
-| `demoData.ts` | Savings goal and notification types, default data and validators |
+| `demoData.ts` | Savings goal, notification and chat transaction types, default data and validators (`toChatTransactions` trims the Activity list sent to chat) |
+| `spending.ts` | Activity pie chart data: money out grouped by type (transfers, stocks, food and beverages, shopping, transport, entertainment, bills, other), percentages summing to 100 |
 | `apiBase.ts` | `apiUrl(path)`: adds `EXPO_PUBLIC_API_BASE_URL` in front of a path (empty means same origin) |
 | `auth/authClient.ts` | `fetch` wrappers for `/api/auth/*`, plus `describeAuthFailure` for user-facing messages |
 | `biometric/protocol.ts` | Shared wire format: `GatewayDraft`, request/response types, `isGatewayDraft`, `canonicalJson` (stable key order for hashing) |
@@ -80,7 +83,7 @@ What each source file is for. Most files also have a header comment with more de
 | File | Purpose |
 |---|---|
 | `chat.ts` | `/api/chat` handler: planner tools and system prompt, tool-call interpretation, validator orchestration (reviewer for transfers, recurring transfers, card changes and stock orders), rate limit |
-| `conversationAudit.ts` | Conversation audit trail for critical actions, blocked inputs and approval decisions (`dcta:conversation-audit`, or a local JSONL file), redaction, and the `/api/conversation-audit` handler |
+| `conversationAudit.ts` | Conversation audit trail for critical actions, blocked inputs and approval decisions (`dcta:conversation-audit`, or a local JSONL file), redaction, and the `/api/conversation-audit` handlers (POST decision, GET recent entries) |
 | `market/hours.ts` | US market hours in New York time, NYSE holidays through 2027, "closed, reopens at…" message |
 | `market/simulated.ts` | The 10 fictional companies, deterministic prices, demo USD/SGD rate, market snapshot |
 | `market/quotes.ts` | Signed quotes (`issueQuote`, `verifyQuote`) and `checkStockOrder`, used by the gateway before Face ID and at redeem |

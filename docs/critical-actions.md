@@ -119,6 +119,10 @@ the draft. The approval screen sends the user's decision back under the same `au
   chat and approval carry on unchanged.
 - Read one trail with `npm run audit:trail -- <auditId>`. It warns if a decision was recorded by a
   different user than the one who made the request.
+- On the web site, **Settings → (Admin show logs)** (`src/components/AuditLogModal.tsx`) lists the
+  signed-in user's recent entries (`GET /api/conversation-audit`), one card per auditId with the
+  planner draft, validator field checks, result and decision, plus the raw JSON. It is a reviewer
+  convenience for judging and is not part of the product.
 
 ## Stage 4: Ledger commit (`BankContext.commitWithReceipt`)
 

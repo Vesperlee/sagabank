@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -19,7 +19,7 @@ import { isAuditId } from '../lib/conversationAuditClient';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
 import { useBank, type RecentTransfer } from '../context/BankContext';
 import type { Holding } from '../lib/market';
-import type { BankNotification, SavingsGoal } from '../lib/demoData';
+import { toChatTransactions, type BankNotification, type ChatTransaction, type SavingsGoal } from '../lib/demoData';
 import { useTencentLiveSpeech } from '../lib/useTencentLiveSpeech';
 import VoiceInputButton from './VoiceInputButton';
 import LiveSpeechButton from './LiveSpeechButton';
@@ -43,6 +43,7 @@ type ChatRequest = {
   savingsGoal: SavingsGoal;
   notifications: BankNotification[];
   recentTransfers: RecentTransfer[];
+  transactions: ChatTransaction[];
   holdings: Holding[];
   /** 'voice' for a live speech transcript; recorded in the server's audit trail. */
   inputMode?: 'text' | 'voice';
@@ -84,7 +85,9 @@ export default function ChatModal({
   const { width, height } = useWindowDimensions();
   const isWide = width >= 720;
   const { messages, setMessages, nextId } = useChat();
-  const { savingsGoal, notifications, recentTransfers, holdings } = useBank();
+  const { savingsGoal, notifications, recentTransfers, holdings, transactions: allTransactions } = useBank();
+  // The newest Home / Activity rows, so Saga can answer "what are my recent transactions?".
+  const transactions = useMemo(() => toChatTransactions(allTransactions), [allTransactions]);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [failedRequest, setFailedRequest] = useState<FailedRequest | null>(null);
@@ -107,7 +110,7 @@ export default function ChatModal({
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
     setMessages(nextMessages);
-    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings, inputMode: 'voice' }, signal);
+    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, transactions, holdings, inputMode: 'voice' }, signal);
   }
 
   const liveVoiceBusy = liveSpeech.phase !== 'idle';
@@ -225,7 +228,7 @@ export default function ChatModal({
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text }];
     setMessages(nextMessages);
     setDraft('');
-    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings });
+    void requestReply(userId, text, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, transactions, holdings });
   }
 
   function retryLastMessage() {
@@ -237,6 +240,7 @@ export default function ChatModal({
       savingsGoal,
       notifications,
       recentTransfers,
+      transactions,
       holdings,
     });
   }

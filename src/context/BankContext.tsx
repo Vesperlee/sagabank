@@ -25,7 +25,7 @@ import { isReceipt, redeemReceipt } from '../lib/biometric/gatewayClient';
 import { DEFAULT_SAVINGS_GOAL, INITIAL_NOTIFICATIONS, isSavingsGoalUpdate, type BankNotification, type SavingsGoal, type SavingsGoalUpdate } from '../lib/demoData';
 import type { RecurringTransferPayload } from '../lib/banking';
 
-export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline' | 'trending-up-outline' | 'cash-outline'; color: string; background: string };
+export type Transaction = { id: string; name: string; category: string; date: string; cents: number; icon: 'bag-handle-outline' | 'arrow-down-outline' | 'arrow-up-outline' | 'cafe-outline' | 'train-outline' | 'trending-up-outline' | 'cash-outline' | 'film-outline' | 'flash-outline' | 'restaurant-outline'; color: string; background: string };
 export type RecentTransfer = { amountCents: number; timestamp: number };
 export type ScheduledRecurringTransfer = RecurringTransferPayload & { id: string; createdAt: number; active: boolean };
 const initialTransactions: Transaction[] = [
@@ -33,6 +33,10 @@ const initialTransactions: Transaction[] = [
   { id: '2', name: 'The Daily Coffee', category: 'Food & drinks', date: 'Today, 8:30 AM', cents: -650, icon: 'cafe-outline', color: '#a8744c', background: '#faf0e5' },
   { id: '3', name: 'Uniqlo', category: 'Shopping', date: 'Yesterday, 6:24 PM', cents: -7990, icon: 'bag-handle-outline', color: '#8b6bac', background: '#f0eaf6' },
   { id: '4', name: 'SimplyGo', category: 'Transport', date: 'Yesterday, 9:15 AM', cents: -212, icon: 'train-outline', color: '#5a80aa', background: '#eaf0f8' },
+  { id: '5', name: 'Golden Village', category: 'Entertainment', date: '2 days ago, 7:45 PM', cents: -2700, icon: 'film-outline', color: '#c0587e', background: '#fbecf2' },
+  { id: 'transfer-seed-1', name: 'Sarah Lim', category: 'Bank transfer', date: '3 days ago, 1:15 PM', cents: -5000, icon: 'arrow-up-outline', color: '#e52032', background: '#fff0f1' },
+  { id: '6', name: 'Din Tai Fung', category: 'Food & drinks', date: '4 days ago, 7:20 PM', cents: -4860, icon: 'restaurant-outline', color: '#a8744c', background: '#faf0e5' },
+  { id: '7', name: 'SP Group', category: 'Bills & utilities', date: '5 days ago, 10:02 AM', cents: -11840, icon: 'flash-outline', color: '#b08a1e', background: '#fbf5e1' },
 ];
 
 export const STARTING_BALANCE_CENTS = 8_000_000;
