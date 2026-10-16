@@ -919,7 +919,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
       // closing tag so it's clearly machine-appended, not user-authored.
       const today = todayInSingapore(now());
       last.content = `${USER_INPUT_OPEN}${last.content}${USER_INPUT_CLOSE}\n\n${replyLanguageNote(sanitizeResult.sanitized)}\n${currentDemoData(input, today)}`;
-      // Each attempt has its own time limit and a stalled one is retried once (providerFetch.ts).
+      // A slow call gets an identical backup request after 5 s; the first answer wins (providerFetch.ts).
       const result = await callProvider(fetchProvider, 'https://nano-gpt.com/api/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

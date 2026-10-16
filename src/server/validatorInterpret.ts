@@ -260,7 +260,7 @@ async function interpretResponse(
 
   let data: CompletionBody;
   try {
-    // Each attempt has its own time limit and a stalled one is retried once (providerFetch.ts).
+    // A slow call gets an identical backup request after 5 s; the first answer wins (providerFetch.ts).
     const response = await callProvider(fetchProvider, ENDPOINT, {
       method: 'POST',
       headers: {
