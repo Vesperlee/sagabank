@@ -3,7 +3,7 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage, type Crit
 import { formatMoney, parseAmountToCents, RECURRENCE_TYPES, validateRecurringTransfer, validateTransfer, type RecurrenceType } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
-import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, CJK_CHAR, toSimplified, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
 import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
 import { reviewPlannerDraft, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
 import { checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
@@ -15,6 +15,7 @@ import { orderLimitProblem, prepareStockOrder, resolveShareUnits } from './marke
 import { issueQuote, orderFromQuote, quoteSecret } from './market/quotes';
 import { marketStatus } from './market/hours';
 import { toPlainText } from './plainReply';
+import { callProvider, ProviderTimeoutError } from './providerFetch';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -238,6 +239,20 @@ function currentDemoData(input: ChatInput, today: string): string {
     input.savingsGoal === undefined ? 'Current savingsGoal data is unavailable; do not invent it or infer it from history.' : `Current savingsGoal (amounts in integer SGD cents): ${JSON.stringify(input.savingsGoal)}`,
     input.notifications === undefined ? 'Current notifications data is unavailable; say that you cannot see the notifications rather than inventing a summary.' : `Current notifications (read=false means unread): ${JSON.stringify(input.notifications)}`,
   ].join('\n');
+}
+
+/**
+ * Which language to answer in, decided by the server from the newest user
+ * message and placed right after it.  A general rule in the system prompt was
+ * followed only about half the time; a per-turn note next to the message is
+ * followed far more reliably.
+ */
+export function replyLanguageNote(latestUserText: string): string {
+  if (!CJK_CHAR.test(latestUserText)) {
+    return 'REPLY LANGUAGE (set by the app): the newest user message is in English. Write your reply in English.';
+  }
+  const script = toSimplified(latestUserText) === latestUserText ? 'Simplified Chinese' : 'Traditional Chinese';
+  return `REPLY LANGUAGE (set by the app): the newest user message is in Chinese. Write your reply in ${script}, even if earlier messages were in English. Keep names, account numbers, stock symbols and notes exactly as written.`;
 }
 
 const PAGE_LABELS: Record<AgentPage, string> = {
@@ -903,11 +918,11 @@ export function createChatHandler(options: HandlerOptions = {}) {
       // Wrap the sanitised user text, then append demo data after the
       // closing tag so it's clearly machine-appended, not user-authored.
       const today = todayInSingapore(now());
-      last.content = `${USER_INPUT_OPEN}${last.content}${USER_INPUT_CLOSE}\n\n${currentDemoData(input, today)}`;
-      const result = await fetchProvider('https://nano-gpt.com/api/v1/chat/completions', {
+      last.content = `${USER_INPUT_OPEN}${last.content}${USER_INPUT_CLOSE}\n\n${replyLanguageNote(sanitizeResult.sanitized)}\n${currentDemoData(input, today)}`;
+      // Each attempt has its own time limit and a stalled one is retried once (providerFetch.ts).
+      const result = await callProvider(fetchProvider, 'https://nano-gpt.com/api/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        signal: controller.signal,
         body: JSON.stringify({
           model: MODEL,
           temperature: 0,
@@ -922,7 +937,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
             ...messages,
           ],
         }),
-      });
+      }, { signal: controller.signal });
       if (!result.ok) {
         // Never return provider error bodies, which can include credential fragments.
         logSecurityEvent('fail_closed', `provider_http_${result.status}`, sanitizeResult.sanitized, sessionId);
@@ -932,7 +947,7 @@ export function createChatHandler(options: HandlerOptions = {}) {
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }
       const callContext = { clock: now, quoteSecret: (options.quoteSecret ?? quoteSecret)() };
-      const reply = getReply(await result.json(), input, { now: now(), quoteSecret: callContext.quoteSecret });
+      const reply = getReply(JSON.parse(result.text), input, { now: now(), quoteSecret: callContext.quoteSecret });
       if (!reply) {
         // Layer 3 output validation rejected the LLM output — fail closed.
         logSecurityEvent('output_validation', 'invalid_tool_call_or_reply', sanitizeResult.sanitized, sessionId);
@@ -964,9 +979,11 @@ export function createChatHandler(options: HandlerOptions = {}) {
       }
 
       return json(reply);
-    } catch {
-      logSecurityEvent('fail_closed', controller.signal.aborted ? 'timeout' : 'exception', sanitizeResult.sanitized, sessionId);
-      return controller.signal.aborted
+    } catch (err) {
+      // Either the overall budget ran out, or every provider attempt stalled.
+      const timedOut = controller.signal.aborted || err instanceof ProviderTimeoutError;
+      logSecurityEvent('fail_closed', timedOut ? 'timeout' : 'exception', sanitizeResult.sanitized, sessionId);
+      return timedOut
         ? json({ error: 'The reply took too long. Please try again.' }, 504)
         : json({ error: 'Unable to reach the AI service. Check the connection and try again.' }, 502);
     } finally {

@@ -21,4 +21,5 @@ export * from './instructionIsolation';
 export * from './outputValidator';
 export * from './failClosed';
 export * from './scopeEnforcer';
+export * from './chineseText';
 export * from './logger';

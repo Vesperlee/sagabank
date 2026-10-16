@@ -36,8 +36,10 @@ Applies only when the action starts in chat. Each step can end the request:
    (open a page, unfreeze, summarise notifications) are answered without calling the LLM.
 5. **Planner LLM**: NanoGPT `deepseek/deepseek-v4.1-flash` with strict function tools (`AGENT_TOOLS`).
    The newest user message is wrapped in `<user_input>` delimiters (instruction isolation), and the
-   current demo data, including today's date in Singapore, is appended after it. The system prompt
-   stays static so it can be cached.
+   current demo data, including today's date in Singapore, is appended after it, together with a reply-language
+   note (English, Simplified or Traditional Chinese) the server picks from the newest message. The system prompt
+   stays static so it can be cached. Each provider call (planner and validator) gets 15 s per attempt and is
+   retried once if it stalls (`src/server/providerFetch.ts`), within the 45 s overall limit.
 6. **Output validation** (`getReply` → `interpretCall`): exactly one tool call with exact keys,
    re-validated with `validateTransfer` / `validateRecurringTransfer` / zod schemas
    (`src/lib/security/outputValidator.ts`). Anything malformed becomes a 502, never a guess.

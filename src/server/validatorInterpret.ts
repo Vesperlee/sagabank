@@ -15,6 +15,7 @@
  * path — never from the validator.
  */
 
+import { callProvider } from './providerFetch';
 import { multiInterpretationSchema } from './validatorSchemas';
 import type { PlannerDraft, ValidatorInterpretation } from './validatorSchemas';
 import { ISOLATION_INSTRUCTION, isolateUntrustedText, logValidatorEvent, redactSensitive } from '../lib/security';
@@ -259,17 +260,17 @@ async function interpretResponse(
 
   let data: CompletionBody;
   try {
-    const response = await fetchProvider(ENDPOINT, {
+    // Each attempt has its own time limit and a stalled one is retried once (providerFetch.ts).
+    const response = await callProvider(fetchProvider, ENDPOINT, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body,
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
+    }, { signal: options.signal });
     if (!response.ok) throw httpError(response.status);
-    data = await response.json() as CompletionBody;
+    data = JSON.parse(response.text) as CompletionBody;
   } catch (err) {
     const classified = classifyValidatorError(err, options.signal);
     logValidatorEvent('validator_llm_call', {
