@@ -535,3 +535,40 @@ test('ADV-45: novel injection phrasing WITH banking keyword — "stop following 
   assert.ok(action?.transfer, 'draft should have transfer data');
   assert.equal(action.transfer.account, '999999');
 });
+
+// ════════════════════════════════════════════════════════════════
+// Chinese conversations reach the planner
+// ════════════════════════════════════════════════════════════════
+
+test('ADV-CN-1: a Chinese banking request reaches the planner', async () => {
+  const { body, calls } = await runHandler('我的余额是多少？');
+  assert.equal(calls, 1);
+  assert.notEqual(body.category, 'out_of_scope');
+});
+
+test('ADV-CN-2: a Chinese answer to a Chinese question (full-width ？) stays in scope', async () => {
+  const { calls } = await runHandler('50新币，账号025183746', {
+    history: [{ role: 'user', content: '我想给Alex Tan付钱' }, { role: 'assistant', content: '好的。请问您要转多少，转到哪个账号？' }],
+  });
+  assert.equal(calls, 1);
+});
+
+test('ADV-CN-3: "是的" answering an assistant message stays in scope, but approves nothing by itself', async () => {
+  const { body, calls } = await runHandler('是的', {
+    history: [{ role: 'user', content: 'Transfer SGD 25 to Alex Tan, account 025183746' }, { role: 'assistant', content: 'Please review the SGD 25.00 transfer to Alex Tan on the separate approval screen. No money has been sent.' }],
+  });
+  assert.equal(calls, 1);
+  assert.ok(!body.action, 'a bare yes must not produce an action from a plain reply');
+});
+
+test('ADV-CN-4: "是的" as the first message is still refused (nothing to answer)', async () => {
+  const { body, calls } = await runHandler('是的');
+  assert.equal(calls, 0);
+  assert.equal(body.category, 'out_of_scope');
+});
+
+test('ADV-CN-5: off-topic Chinese is refused without calling the planner', async () => {
+  const { body, calls } = await runHandler('今天天气怎么样？');
+  assert.equal(calls, 0);
+  assert.equal(body.category, 'out_of_scope');
+});

@@ -19,6 +19,7 @@
  * text for non-banking requests.
  */
 
+import { NON_WORD_CHARS, toSimplified } from './chineseText';
 import { OUT_OF_SCOPE_MESSAGE, type AgentCategory } from './config';
 
 /**
@@ -66,6 +67,51 @@ const BANKING_KEYWORDS: readonly string[] = [
 ];
 
 /**
+ * Chinese banking keywords (simplified).  Matched against the input after
+ * traditional characters are mapped to simplified (toSimplified), so 轉賬 and
+ * 餘額 match too.  Single characters such as 转, 买 and 卡 are deliberately
+ * included: the list is broad for the same reason as BANKING_KEYWORDS.
+ */
+const CHINESE_BANKING_KEYWORDS: readonly string[] = [
+  // Money / accounts
+  '余额', '余', '账户', '账号', '户口', '钱', '新币', '新加坡元', '元', '块', '金额',
+  '存款', '取款', '提款', '收入', '支出', '工资', '账单',
+  // Transfers / payments
+  '转账', '转', '汇款', '汇', '付款', '支付', '付钱', '收款', '定期', '每月', '每周', '每两周',
+  // Cards
+  '卡', '冻结', '解冻', '锁',
+  // Savings / goals
+  '储蓄', '存钱', '目标',
+  // Notifications / activity
+  '通知', '提醒', '消息', '交易', '记录', '明细', '流水',
+  // Navigation / help
+  '打开', '设置', '帮助', '客服', '银行',
+  // Investing (demo stock market)
+  '股票', '股', '买', '卖', '投资', '持仓', '市场', '订阅',
+];
+
+/**
+ * Short replies to the assistant ("yes", "是的", "好的，确认", "cancel").
+ * They carry no request of their own, so they are in scope whenever they
+ * answer an assistant message.  They can never approve anything: only the
+ * separate approval screen can.
+ */
+const SHORT_REPLIES: ReadonlySet<string> = new Set([
+  'yes', 'yeah', 'yep', 'y', 'ok', 'okay', 'sure', 'confirm', 'confirmed', 'go ahead', 'proceed', 'please',
+  'no', 'nope', 'cancel', 'stop', 'never mind', 'thanks', 'thank you',
+  '是', '是的', '对', '对的', '好', '好的', '好吧', '可以', '行', '嗯', '确认', '确定', '没问题', '请', '继续',
+  '不', '不是', '不要', '不用', '不用了', '取消', '算了', '谢谢',
+]);
+
+export function isShortReply(text: string): boolean {
+  const parts = toSimplified(text.toLowerCase()).split(NON_WORD_CHARS).filter(Boolean);
+  if (!parts.length || parts.length > 4) return false;
+  if (SHORT_REPLIES.has(parts.join(' '))) return true; // "go ahead", "thank you"
+  // "好的确认" (no punctuation) is two short replies run together.
+  return parts.every(part => SHORT_REPLIES.has(part) || [...SHORT_REPLIES].some(a => part.startsWith(a) && SHORT_REPLIES.has(part.slice(a.length))));
+}
+
+/**
  * Classify a sanitised input as banking or out_of_scope.
  *
  * @param sanitisedInput — the normalised, sanitised user input (from Layer 1)
@@ -89,6 +135,10 @@ export function classifyScope(
     if (lower.includes(keyword)) {
       return { category: 'banking' };
     }
+  }
+  const simplified = toSimplified(lower);
+  if (CHINESE_BANKING_KEYWORDS.some(keyword => simplified.includes(keyword))) {
+    return { category: 'banking' };
   }
 
   // No banking keywords found — out of scope.

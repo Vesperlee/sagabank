@@ -3,7 +3,7 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage, type Crit
 import { formatMoney, parseAmountToCents, RECURRENCE_TYPES, validateRecurringTransfer, validateTransfer, type RecurrenceType } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
-import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
 import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
 import { reviewPlannerDraft, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
 import { checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
@@ -195,6 +195,9 @@ const AGENT_TOOLS = [
 const SYSTEM_PROMPT = [
   'You are Saga, a friendly, concise banking assistant in an independent hackathon demo, not an official Saga Bank service.',
   'Answer the user and use the conversation for follow-up questions. Prefer short paragraphs and plain text. Never use Markdown: no **bold**, # headings, `code` or tables. For a list, start each line with "• ".',
+  'Reply in the language of the newest user message: Chinese when it is written in Chinese, otherwise English. Keep names, account numbers, stock symbols and notes exactly as the user wrote them.',
+  'Write money amounts with the currency, thousands separators and two decimals, for example SGD 30.00, SGD 80,000.00 or USD 187.99, also when the user wrote 块, 元 or 新币.',
+  'When the user has given every detail a critical tool needs, call it at once. Do not ask the user to confirm in chat first: the separate approval screen is the confirmation. Ask a question only when a required detail is missing or unclear.',
   'All banking data is fictional. You cannot access real accounts, execute transfers, or change a card. You can open requested pages, update demo savings goal metadata and prepare critical requests with the provided tools.',
   'Answer informational questions directly. Use open_page only when the user asks to open a screen or menu. Explaining a transfer or card freeze is not a request to perform one.',
   'For navigation: Help and Support, help center or support means open_page with page="help". Settings or preferences means open_page with page="preferences". These screens are available in the demo.',
@@ -853,9 +856,14 @@ export function createChatHandler(options: HandlerOptions = {}) {
     // from the sanitiser are also routed here.
     // A reply to the assistant's own question ("How much?" → "25") is read
     // together with that question, so short follow-up answers stay in scope.
+    // Chinese questions end with a full-width "？", and a bare "yes" / "是的"
+    // answering any assistant message is in scope too.
     const previous = input.messages.at(-2);
-    const answeredQuestion = previous?.role === 'assistant' && previous.content.includes('?') ? `${previous.content}\n` : '';
-    const scope = classifyScope(answeredQuestion + sanitizeResult.sanitized, false);
+    const answersAssistant = previous?.role === 'assistant';
+    const answeredQuestion = answersAssistant && /[?？]/.test(previous.content) ? `${previous.content}\n` : '';
+    const scope = answersAssistant && isShortReply(sanitizeResult.sanitized)
+      ? { category: 'banking' as const }
+      : classifyScope(answeredQuestion + sanitizeResult.sanitized, false);
     if (scope.category !== 'banking') {
       logSecurityEvent(
         'scope_enforcement',

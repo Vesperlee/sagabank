@@ -27,9 +27,11 @@ Applies only when the action starts in chat. Each step can end the request:
 2. **Input sanitisation** (`src/lib/security/inputSanitizer.ts`): Unicode NFKC normalisation, invisible
    and control characters stripped, known prompt-injection patterns flagged. Flagged input
    gets a fixed refusal and never reaches the LLM.
-3. **Scope check** (`src/lib/security/scopeEnforcer.ts`): keyword classifier; non-banking input
-   gets a fixed refusal. If the assistant's previous message asked a question, it's classified
-   together with the reply, so short answers like "25" stay in scope.
+3. **Scope check** (`src/lib/security/scopeEnforcer.ts`): keyword classifier with English and Chinese
+   (simplified and traditional) banking keywords; non-banking input gets a fixed refusal. If the
+   assistant's previous message asked a question (`?` or `？`), it's classified together with the reply,
+   so short answers like "25" stay in scope. A bare yes/no ("yes", "是的", "取消") answering the assistant
+   is in scope too; it can never approve anything.
 4. **Deterministic commands** (`resolveChatCommand`, `src/lib/chatCommands.ts`): common requests
    (open a page, unfreeze, summarise notifications) are answered without calling the LLM.
 5. **Planner LLM**: NanoGPT `deepseek/deepseek-v4.1-flash` with strict function tools (`AGENT_TOOLS`).

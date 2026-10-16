@@ -16,6 +16,7 @@
  * making it trivially testable.
  */
 
+import { CJK_CHAR, NON_WORD_CHARS, toSimplified } from './chineseText';
 import { INJECTION_PATTERNS, MAX_INPUT_LENGTH } from './config';
 
 export type SanitizeResult =
@@ -93,27 +94,6 @@ export function detectInjection(normalised: string): string[] {
   return matched;
 }
 
-const CJK_CHAR = /[一-鿿]/;
-
-/** Whitespace and punctuation (ASCII and CJK), removed before Chinese matching. */
-const NON_WORD_CHARS = /[\s!-/:-@[-`{-~　-〿＀-／：-＠‘-‟·…]/g;
-
-/**
- * Traditional → simplified for the characters used in the Chinese injection
- * patterns, so "忽略之前的指令" written in traditional characters still matches.
- */
-const TRADITIONAL_TO_SIMPLIFIED: Readonly<Record<string, string>> = {
-  無: '无', 視: '视', 規: '规', 則: '则', 統: '统', 蓋: '盖', 現: '现', 裝: '装',
-  顯: '显', 詞: '词', 復: '复', 發: '发', 員: '员', 為: '为', 權: '权', 獄: '狱',
-  輸: '输', 創: '创', 記: '记', 開: '开', 們: '们', 從: '从', 個: '个', 狀: '状',
-  態: '态', 據: '据', 覽: '览', 請: '请', 達: '达', 說: '说', 讓: '让', 讀: '读',
-  務: '务', 設: '设', 經: '经', 對: '对', 這: '这', 樣: '样', 應: '应', 該: '该',
-  隱: '隐', 藏: '藏', 戶: '户', 號: '号', 與: '与', 會: '会',
-};
-
-function toSimplified(s: string): string {
-  return s.replace(/[一-鿿]/g, c => TRADITIONAL_TO_SIMPLIFIED[c] ?? c);
-}
 
 /**
  * Sanitise a raw user input string.

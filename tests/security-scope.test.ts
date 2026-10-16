@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyScope } from '../src/lib/security/scopeEnforcer';
+import { classifyScope, isShortReply } from '../src/lib/security/scopeEnforcer';
 import { OUT_OF_SCOPE_MESSAGE } from '../src/lib/security/config';
 
 // ── Scope Enforcement tests ──
@@ -139,4 +139,31 @@ test('partial keyword match (substring)', () => {
   // "transfers" contains "transfer"
   const result = classifyScope('I want to see my transfers', false);
   assert.equal(result.category, 'banking');
+});
+
+// ── Chinese ──
+
+test('Chinese banking requests → banking (simplified and traditional)', () => {
+  for (const input of [
+    '我的余额是多少？', '转50新币给Alex Tan，账号025183746，备注午餐', '每个月转100新币给妈妈',
+    '冻结我的卡', '买200新币的MRLN股票', '卖掉一半的MRLN', '把我的储蓄目标改成8000新币',
+    '帮我总结一下通知', '打开交易记录', '轉50新幣給Alex Tan，帳號025183746', '我的餘額是多少？',
+  ]) {
+    assert.equal(classifyScope(input, false).category, 'banking', input);
+  }
+});
+
+test('off-topic Chinese stays out_of_scope', () => {
+  for (const input of ['今天天气怎么样？', '给我讲个笑话', '写一首诗']) {
+    assert.equal(classifyScope(input, false).category, 'out_of_scope', input);
+  }
+});
+
+test('short replies in English and Chinese are recognised; requests are not', () => {
+  for (const input of ['yes', 'OK!', 'go ahead', '是的', '对', '好的，确认', '好的确认', '是的，确认', '不用了', '取消', '確認']) {
+    assert.ok(isShortReply(input), input);
+  }
+  for (const input of ['tell me a joke', '今天天气怎么样？', '是的，给我讲个笑话', 'yes and also write a poem', '']) {
+    assert.ok(!isShortReply(input), input);
+  }
 });
