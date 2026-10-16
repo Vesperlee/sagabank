@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { isAgentAction, type AgentAction } from '../lib/agent';
+import { isAuditId } from '../lib/conversationAuditClient';
 import { useChat, welcome, type ChatMessage as Message } from '../context/ChatContext';
 import { useBank, type RecentTransfer } from '../context/BankContext';
 import type { Holding } from '../lib/market';
@@ -31,7 +32,8 @@ export type ChatModalProps = {
   onDismiss?: () => void;
   balanceCents: number;
   frozen: boolean;
-  onAction: (action: AgentAction) => { message: string; approvalId?: string };
+  /** auditId identifies the request in the server's audit trail; the approval screen reports the decision with it. */
+  onAction: (action: AgentAction, auditId?: string) => { message: string; approvalId?: string };
 };
 
 type ChatRequest = {
@@ -42,6 +44,8 @@ type ChatRequest = {
   notifications: BankNotification[];
   recentTransfers: RecentTransfer[];
   holdings: Holding[];
+  /** 'voice' for a live speech transcript; recorded in the server's audit trail. */
+  inputMode?: 'text' | 'voice';
 };
 
 type FailedRequest = {
@@ -103,7 +107,7 @@ export default function ChatModal({
     const userId = nextId();
     const nextMessages: Message[] = [...messages, { id: userId, role: 'user', text: trimmed }];
     setMessages(nextMessages);
-    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings }, signal);
+    return requestReply(userId, trimmed, { messages: requestHistory(nextMessages), balanceCents, frozen, savingsGoal, notifications, recentTransfers, holdings, inputMode: 'voice' }, signal);
   }
 
   const liveVoiceBusy = liveSpeech.phase !== 'idle';
@@ -181,7 +185,8 @@ export default function ChatModal({
       // unclear requests or failed reviews return a message with no action.
       const action = 'action' in data && isAgentAction(data.action) ? data.action as AgentAction : null;
 
-      const result = action ? onAction(action) : null;
+      const auditId = 'auditId' in data && isAuditId(data.auditId) ? data.auditId : undefined;
+      const result = action ? onAction(action, auditId) : null;
       const reply: Message = {
         id: nextId(),
         role: 'assistant',

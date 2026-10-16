@@ -49,6 +49,8 @@ export default function BankApp() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  // The chat request's audit id, kept with the approval it belongs to.
+  const [approvalAudit, setApprovalAudit] = useState<{ approvalId: string; auditId: string } | null>(null);
   const [savingsOpen, setSavingsOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [investOpen, setInvestOpen] = useState(false);
@@ -111,7 +113,7 @@ export default function BankApp() {
       ? `Your demo balance is back to SGD ${formatMoney(8_000_000)} and demo transactions were cleared.`
       : 'The bank could not confirm this verified reset. Nothing was changed.', outcome.ok ? 'refresh-outline' : 'alert-circle-outline');
   };
-  const handleAgentAction = (action: AgentAction): { message: string; approvalId?: string } => {
+  const handleAgentAction = (action: AgentAction, auditId?: string): { message: string; approvalId?: string } => {
     if (!isAgentAction(action)) return { message: 'This action is not supported. Nothing was changed.' };
     if (action.type === 'update_savings_goal') {
       if (!bank.updateSavingsGoal(action.goal)) return { message: 'Your savings goal could not be updated. Check the goal name and target amount, then try again.' };
@@ -120,6 +122,7 @@ export default function BankApp() {
     if (action.type !== 'open_page') {
       const pending = bank.proposeAction(action);
       if (!pending) return { message: 'This action could not be prepared. Check the details and available balance, then try again. Nothing was changed.' };
+      setApprovalAudit(auditId ? { approvalId: pending.id, auditId } : null);
       closeChatAndRun(() => setApprovalOpen(true));
       return {
         message: action.type === 'prepare_transfer'
@@ -253,7 +256,7 @@ export default function BankApp() {
     <RecurringTransferModal visible={recurringOpen} onClose={() => setRecurringOpen(false)} balanceCents={bank.balanceCents} />
     <InvestModal visible={investOpen} onClose={() => setInvestOpen(false)} />
     <ChatModal visible={chatOpen} onClose={() => setChatOpen(false)} onDismiss={finishChatDismiss} balanceCents={bank.balanceCents} frozen={bank.frozen} onAction={handleAgentAction} />
-    {approvalOpen && <ActionApprovalModal onClose={() => setApprovalOpen(false)} />}
+    {approvalOpen && <ActionApprovalModal audit={approvalAudit} onClose={() => setApprovalOpen(false)} />}
     {savingsOpen && <SavingsGoalModal goal={bank.savingsGoal} hidden={bank.hidden} onClose={() => setSavingsOpen(false)} onSave={bank.updateSavingsGoal} />}
     <Modal visible={!!info} transparent animationType="fade" onRequestClose={() => setInfo(null)}><View style={s.modalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss details" onPress={() => setInfo(null)} style={StyleSheet.absoluteFill} /><View accessibilityViewIsModal style={[s.infoModal, { maxHeight: '85%' }]}><View style={s.between}><View style={s.quickIcon}><Icon name={info?.icon ?? 'information-circle-outline'} size={26} color={C.red} /></View><Button onPress={() => setInfo(null)} label="Close details" style={s.iconButton}><Icon name="close" /></Button></View><Text style={s.infoTitle}>{info?.title}</Text><ScrollView><Text style={s.infoBody}>{info?.body}</Text></ScrollView>{info?.action && <Button onPress={info.action.onPress} label={info.action.label} style={[s.resetButton, { marginTop: 22 }]}><Icon name="refresh-outline" color={C.red} size={18} /><Text style={s.resetText}>{info.action.label}</Text></Button>}{info?.title === 'Settings' && <Button onPress={() => { setInfo(null); void auth.logout(); }} label="Log out" style={[s.secondaryButton, { marginTop: 12 }]}><Icon name="log-out-outline" color={C.red} size={18} /><Text style={s.redLink}>Log out</Text></Button>}<Button onPress={() => setInfo(null)} style={[s.primaryButton, { marginTop: info?.action ? 12 : 26 }]}><Text style={s.primaryText}>Got it</Text></Button></View></View></Modal>
     <BiometricChallengeModal visible={resetVerifying} actionLabel="reset the demo to its starting balance" draft={{ type: 'reset_demo' }} onResult={(r) => { void onResetVerified(r); }} onClose={() => setResetVerifying(false)} />

@@ -5,6 +5,7 @@
  */
 process.env.BIOMETRIC_STORE = 'local';
 
+import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -216,7 +217,7 @@ const review = (action: unknown) => Response.json({ choices: [{ finish_reason: '
 
 async function chat(content: string, planner: Response, reviewer: Response | null, nowMs: number, extra: Record<string, unknown> = {}) {
   let calls = 0;
-  const handler = createChatHandler({
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(),
     apiKey: () => 'k', appOrigin: () => undefined, authenticate: signedIn, quoteSecret: () => SECRET, now: () => nowMs,
     fetch: async () => { calls += 1; if (calls === 1) return planner; if (!reviewer) throw new Error('reviewer must not be called'); return reviewer; },
   });
@@ -333,7 +334,7 @@ test('a chat stock order gets a fresh quote after the review, so the full price 
   let time = OPEN;
   let calls = 0;
   const args = { side: 'buy', symbol: 'MRLN', amount: '1', amountType: 'shares' };
-  const handler = createChatHandler({
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(),
     apiKey: () => 'k', appOrigin: () => undefined, authenticate: signedIn, quoteSecret: () => SECRET, now: () => time,
     fetch: async () => {
       calls += 1;
@@ -355,7 +356,7 @@ test('a chat stock order gets a fresh quote after the review, so the full price 
 test('the reviewer is told that a stated purpose such as "for lunch" is the transfer note', async () => {
   const transfer = { recipient: 'Alex Tan', account: '025183746', amount: '25', note: 'lunch' };
   let reviewPrompt = '';
-  const handler = createChatHandler({
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(),
     apiKey: () => 'k', appOrigin: () => undefined, authenticate: signedIn, quoteSecret: () => SECRET, now: () => OPEN,
     fetch: async (_url, init) => {
       const payload = JSON.parse(String(init?.body));

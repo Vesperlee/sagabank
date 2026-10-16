@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChatHandler as configureChatHandler } from '../src/server/chat';
@@ -15,7 +16,7 @@ const notifications = [
 
 // Keep offline tests independent of server secrets and NODE_ENV in the invoking shell.
 function createChatHandler(options: Parameters<typeof configureChatHandler>[0]) {
-  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), ...options });
+  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), audit: new MemoryConversationAuditStore(), ...options });
 }
 
 function request(input: unknown = validInput, init: RequestInit = {}) {
@@ -137,7 +138,7 @@ test('out_of_scope: non-banking input returns fixed refusal with category, no LL
   assert.equal(calls, 0, 'must not call the LLM for out-of-scope input');
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.deepEqual(Object.keys(body).sort(), ['category', 'reply']);
+  assert.deepEqual(Object.keys(body).sort(), ['auditId', 'category', 'reply']);
   assert.equal(body.category, 'out_of_scope');
   assert.equal(body.reply, 'I can only help with banking tasks such as transfers, payments, balance checks, investing and subscriptions.');
   assert.ok(!body.action, 'out_of_scope must never include an action');
@@ -447,7 +448,7 @@ test('validates transfer details and available balance before offering any criti
     const response = await handler(request());
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.deepEqual(Object.keys(body), ['reply']);
+    assert.deepEqual(Object.keys(body), ['reply', 'auditId']);
     assert.match(body.reply, /couldn't prepare that transfer/);
     assert.match(body.reply, /No money has been sent/);
     assert.ok(!body.reply.includes('Money sent.'));
@@ -460,7 +461,7 @@ test('validates transfer details and available balance before offering any criti
     return validatorResponse([{ intentType: 'prepare_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 123456, note: '' } }]);
   } });
   const denyBody = await (await denyHandler(request())).json();
-  assert.deepEqual(Object.keys(denyBody), ['reply', 'validation'], 'denied transfer returns no action');
+  assert.deepEqual(Object.keys(denyBody), ['reply', 'validation', 'auditId'], 'denied transfer returns no action');
   assert.ok(!denyBody.action, 'denied transfer must not produce an action');
   assert.equal(denyBody.validation.verdict, 'deny');
   assert.match(denyBody.reply, /1800-555-0182/, 'denial refers customer to customer service number');

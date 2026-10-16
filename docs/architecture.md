@@ -54,6 +54,7 @@ the route. `/login` renders `LoginScreen`.
 | Users, sessions, login challenges | Upstash Redis when configured, else server memory (`src/server/auth/`) | Yes (Redis) |
 | Login rate limits, per-route request limits | Server memory, per instance | No |
 | Device public keys, challenges, receipts, audit log | Upstash Redis when configured, else JSON file + memory (`src/server/biometric/`) | Yes (Redis) |
+| Conversation audit trail (critical actions, blocked inputs, approval decisions) | Upstash Redis `dcta:conversation-audit` when configured, else `.data/conversation-audit.jsonl` (`src/server/conversationAudit.ts`) | Yes |
 
 > The ledger is deliberately client-side in this prototype. The server enforces the
 > signature and the single-use receipt, but a modified client could still edit its own

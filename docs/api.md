@@ -23,6 +23,7 @@ Request (`Content-Type: application/json`):
   savingsGoal?: SavingsGoal;       // see src/lib/demoData.ts
   notifications?: BankNotification[];
   recentTransfers?: { amountCents: number; timestamp: number }[]; // for the frequency check
+  inputMode?: 'text' | 'voice';    // 'voice' for a live speech transcript (audit trail only)
 }
 ```
 
@@ -34,6 +35,7 @@ Response `200`:
   action?: AgentAction;            // src/lib/agent.ts: open_page | update_savings_goal | prepare_*
   validation?: ValidatorResult;    // present when a critical action went through the validator
   category?: 'out_of_scope' | 'flagged';
+  auditId?: string;                // set when the request was saved to the conversation audit trail
 }
 ```
 
@@ -136,6 +138,21 @@ Limit: 60 requests per minute, 2 concurrent, per server process.
 ### Retired: `POST /api/transcribe`, `POST /api/trtc-sig`
 Both return `410` asking old clients to update.
 
+## Conversation audit trail (`src/server/conversationAudit.ts`)
+
+### `POST /api/conversation-audit`
+
+Sent by the approval screen (fire and forget) to record the user's decision on a draft.
+Needs `X-Session-Token`.
+
+```ts
+{ auditId: string; decision: 'approved' | 'rejected' | 'expired'; status: 'completed' | 'failed' | 'expired' | 'rejected' }
+```
+
+Response `200 { recorded: boolean }` (`false` when the store could not be written; the
+decision itself is never affected). `400` for an unknown auditId format or a status that
+does not fit the decision, `401` without a session.
+
 ## Server environment variables
 
 | Variable | Used by |
@@ -147,6 +164,7 @@ Both return `410` asking old clients to update.
 | `DEMO_MOCK_BIOMETRIC` | Allows the WebCrypto mock signer |
 | `QUOTE_SIGNING_SECRET` | Signs stock quotes (≥ 32 random characters). Without it, quotes and stock orders are refused |
 | `BIOMETRIC_KEYSTORE_PATH`, `BIOMETRIC_AUDIT_PATH` | Local (non-Redis) gateway storage |
+| `CONVERSATION_AUDIT_PATH` | Local (non-Redis) conversation audit file (default `.data/conversation-audit.jsonl`) |
 
 Client-side: `EXPO_PUBLIC_API_BASE_URL` (`src/lib/apiBase.ts`) is inlined at build time
 and must be set for native builds. Never put a secret in an `EXPO_PUBLIC_` variable.

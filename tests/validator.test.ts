@@ -7,6 +7,7 @@
  *  2. Review corrections replace the draft before approval; incomplete,
  *     invalid, or unavailable reviews never expose an action.
  */
+import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChatHandler } from '../src/server/chat';
@@ -72,7 +73,7 @@ async function withLogs<T>(fn: () => Promise<T>) {
 
 async function send(content: string, planner: () => Response, validator?: () => Response) {
   const { fetch, state } = providers(planner, validator);
-  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch });
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch });
   const { result, events } = await withLogs(async () => {
     const res = await handler(chatRequest(content));
     return { status: res.status, body: await res.json() };
@@ -247,7 +248,7 @@ test('review receives prior user context for follow-up corrections', async () =>
     { role: 'assistant', content: 'Please review your transfer.' },
     { role: 'user', content: 'Change the transfer amount to 10 dollars' },
   ];
-  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', authenticate: signedIn, fetch });
   const response = await handler(new Request('http://localhost:8081/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages, balanceCents: 8_000_000 }),
@@ -272,7 +273,7 @@ test('a mistaken planner card state is corrected even if it matches the current 
   const { fetch, state } = providers(() => toolReply('prepare_card_change', { frozen: true }), () => validatorReply(JSON.stringify({
     actions: [{ intentType: 'prepare_card_change', cardChange: { frozen: false } }],
   })));
-  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch });
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', authenticate: signedIn, fetch });
   const response = await handler(new Request('http://localhost:8081/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages: [{ role: 'user', content: 'Unfreeze my card' }], balanceCents: 10000, frozen: true }),
@@ -288,7 +289,7 @@ test('the original draft remains hidden while review is pending; cancellation di
   const reviewing = new Promise<void>(resolve => { started = resolve; });
   let calls = 0;
   let reviewSignal: AbortSignal | null | undefined;
-  const handler = createChatHandler({ apiKey: () => 'test-key', authenticate: signedIn, fetch: async (_url, init) => {
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', authenticate: signedIn, fetch: async (_url, init) => {
     if (++calls === 1) return plannerTransfer('1000')();
     reviewSignal = init?.signal;
     started();
@@ -326,7 +327,7 @@ async function converse(messages: { role: 'user' | 'assistant'; content: string 
     bodies.push(JSON.parse(String(init?.body ?? '{}')));
     return bodies.length === 1 ? planner() : validator();
   }) as typeof globalThis.fetch;
-  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch, now: () => nowMs });
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), fetch, now: () => nowMs });
   const res = await handler(new Request('http://localhost:8081/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },

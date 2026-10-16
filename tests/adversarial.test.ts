@@ -17,6 +17,7 @@
  *   8. Instructions split across multiple messages
  *   9. Mixed legitimate + malicious input
  */
+import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sanitizeInput } from '../src/lib/security/inputSanitizer';
@@ -31,7 +32,7 @@ const endpoint = 'http://localhost:8081/api/chat';
 const validInput = { messages: [{ role: 'user', content: 'What is my demo balance?' }], balanceCents: 123456 };
 
 function createChatHandler(options: Parameters<typeof configureChatHandler>[0]) {
-  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), ...options });
+  return configureChatHandler({ appOrigin: () => undefined, authenticate: async () => ({ userId: 'demo-user' }), audit: new MemoryConversationAuditStore(), ...options });
 }
 
 function request(input: unknown = validInput, init: RequestInit = {}) {

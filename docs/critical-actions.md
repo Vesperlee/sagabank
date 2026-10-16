@@ -97,6 +97,29 @@ execute(challengeId, draft, signature) ──► take challenge (single use), ch
 - Every gateway step writes an audit entry (`src/server/biometric/audit.ts`). The audit log stores no
   keys, signatures or account numbers.
 
+## Conversation audit trail (`src/server/conversationAudit.ts`)
+
+Every critical-action request (transfer, recurring transfer, card change, stock order) and
+every blocked input is saved by `/api/chat` with a random `auditId`, which is returned with
+the draft. The approval screen sends the user's decision back under the same `auditId`
+(`POST /api/conversation-audit`), so one id gives the whole story:
+
+| Entry | Saved when | Contents |
+|---|---|---|
+| `critical_action` | the planner calls a critical tool | timestamp, sessionId, userId, text or voice, raw text / transcript, the planner's tool call (JSON draft), validator verdict, outcome and field checks (planner draft vs the reviewer's reading), the reviewer's reading, final draft, result (`awaiting_approval`, `refused`, `already_applied`, `rejected_by_checks`, `invalid_planner_output`, `timed_out`) and the reply shown |
+| `blocked_input` | stage 1 (sanitiser) or scope enforcement refuses the input | raw text, layer, reason, matched patterns |
+| `approval_decision` | the user approves, rejects or lets the draft expire | decision and the ledger result (`completed`, `failed`, `expired`, `rejected`) |
+
+- Storage: the Upstash list `dcta:conversation-audit` (newest first, capped at 1000 entries),
+  or `.data/conversation-audit.jsonl` (`CONVERSATION_AUDIT_PATH`) when Redis is not configured.
+- Every string goes through `redactSensitive`, so account and card numbers and key-like strings
+  are masked. Amounts (numbers, in cents) are kept. Signed stock quotes, signatures, tokens and
+  keys are dropped. No audio is stored, only the transcript.
+- Auditing never decides anything: a failed write logs `conversation_audit_write_failed` and
+  chat and approval carry on unchanged.
+- Read one trail with `npm run audit:trail -- <auditId>`. It warns if a decision was recorded by a
+  different user than the one who made the request.
+
 ## Stage 4: Ledger commit (`BankContext.commitWithReceipt`)
 
 `commitWithReceipt` is **the only function that changes balance, history or card state**

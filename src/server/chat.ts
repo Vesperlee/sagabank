@@ -3,7 +3,7 @@ import { AGENT_PAGES, isAgentAction, type AgentAction, type AgentPage, type Crit
 import { formatMoney, parseAmountToCents, RECURRENCE_TYPES, validateRecurringTransfer, validateTransfer, type RecurrenceType } from '../lib/banking';
 import { resolveChatCommand, summarizeNotifications } from '../lib/chatCommands';
 import { isBankNotification, isSavingsGoal, type BankNotification, type SavingsGoal } from '../lib/demoData';
-import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, CJK_CHAR, toSimplified, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, type AgentCategory } from '../lib/security';
+import { sanitizeInput, ISOLATION_INSTRUCTION, USER_INPUT_OPEN, USER_INPUT_CLOSE, validateToolCall, classifyScope, isShortReply, CJK_CHAR, toSimplified, logSecurityEvent, logValidatorEvent, getSessionId, OUT_OF_SCOPE_MESSAGE, redactSensitive, type AgentCategory } from '../lib/security';
 import { classifyReplyRoute, requiresValidation, isCriticalAction } from '../lib/validatorRouting';
 import { reviewPlannerDraft, classifyValidatorError, type ValidatorErrorKind } from './validatorInterpret';
 import { checkAbnormalTransfer, type RecentTransfer } from './validatorCompare';
@@ -16,6 +16,10 @@ import { issueQuote, orderFromQuote, quoteSecret } from './market/quotes';
 import { marketStatus } from './market/hours';
 import { toPlainText } from './plainReply';
 import { callProvider, ProviderTimeoutError } from './providerFetch';
+import {
+  auditSafe, compareFields, defaultConversationAuditStore, newAuditId, recordConversationAudit,
+  type BlockedInputAudit, type ConversationAuditStore, type CriticalActionAudit, type FieldCheck,
+} from './conversationAudit';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type ChatInput = {
@@ -26,6 +30,8 @@ type ChatInput = {
   notifications?: BankNotification[];
   recentTransfers?: RecentTransfer[];
   holdings?: Holding[];
+  /** 'voice' when the message is a live speech transcript (recorded in the audit trail). */
+  inputMode?: 'text' | 'voice';
 };
 /**
  * What actually happened in validation.  `validator_unavailable` means the
@@ -52,6 +58,8 @@ type ChatReply = {
   action?: AgentAction;
   category?: AgentCategory;
   validation?: ValidatorResult;
+  /** Identifies this request's entries in the conversation audit trail (conversationAudit.ts). */
+  auditId?: string;
 };
 type HandlerOptions = {
   apiKey?: () => string | undefined;
@@ -63,6 +71,8 @@ type HandlerOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  /** Conversation audit trail; defaults to Upstash Redis, or a local file without it. */
+  audit?: ConversationAuditStore;
 };
 
 const MAX_BODY_BYTES = 105_000;
@@ -279,6 +289,7 @@ function isChatInput(value: unknown): value is ChatInput {
   if (input.notifications !== undefined && !isNotifications(input.notifications)) return false;
   if (input.recentTransfers !== undefined && !isRecentTransfers(input.recentTransfers)) return false;
   if (input.holdings !== undefined && !isHoldings(input.holdings)) return false;
+  if (input.inputMode !== undefined && input.inputMode !== 'text' && input.inputMode !== 'voice') return false;
   if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 19) return false;
   let total = 0;
   for (const [index, message] of input.messages.entries()) {
@@ -536,6 +547,9 @@ function ruleCheck(action: CriticalAction, input: ChatInput): ValidatorResult | 
   return null;
 }
 
+/** What the reviewer read from the request, kept for the audit trail only (never sent to the client). */
+type ValidatorTrace = { reading?: ValidatorInterpretation[] };
+
 /**
  * Review the draft in a second model call, then validate the corrected action.
  * `today` is the same Singapore date the planner was given.
@@ -547,7 +561,7 @@ async function runValidator(
   fetchProvider: typeof fetch,
   signal: AbortSignal,
   today: string,
-  context: { clock: () => number; quoteSecret: string | null },
+  context: { clock: () => number; quoteSecret: string | null; trace?: ValidatorTrace },
 ): Promise<ValidatorResult & { reviewedAction?: AgentAction }> {
   const draft = actionToPlannerDraft(action);
   // Deterministic rules first, so a refused request does not wait for the
@@ -567,6 +581,7 @@ async function runValidator(
       today,
     });
     signal.throwIfAborted();
+    if (context.trace) context.trace.reading = interpretations;
   } catch (err) {
     const classified = classifyValidatorError(err, signal);
     return {
@@ -797,12 +812,46 @@ function getReply(response: unknown, input: ChatInput, context: CallContext): Ch
   return reply && reply.length <= 8000 ? { reply } : null;
 }
 
+const CRITICAL_TOOLS: ReadonlySet<string> = new Set(['prepare_transfer', 'prepare_recurring_transfer', 'prepare_card_change', 'prepare_stock_order']);
+
+/** The planner's tool call (its JSON draft) as the model sent it, for the audit trail. */
+function plannerToolCall(response: unknown): { tool: string; arguments: unknown } | null {
+  if (!isRecord(response) || !Array.isArray(response.choices)) return null;
+  const choice: unknown = response.choices[0];
+  const message = isRecord(choice) && isRecord(choice.message) ? choice.message : null;
+  const call: unknown = message && Array.isArray(message.tool_calls) ? message.tool_calls[0] : null;
+  if (!isRecord(call)) return null;
+  const fn = isRecord(call.function) ? call.function : call;
+  if (typeof fn.name !== 'string') return null;
+  let args: unknown = fn.arguments;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch { /* keep the text as sent */ }
+  }
+  return { tool: fn.name, arguments: args };
+}
+
+/** The validator's verdict and field checks (planner draft vs the reviewer's reading), redacted for the audit trail. */
+function validatorAudit(validation: ValidatorResult, plannerAction: AgentAction, reading: ValidatorInterpretation[] | undefined): CriticalActionAudit['validator'] {
+  const { verdict, outcome, field_checks, ...details } = validation;
+  const detail = REVIEW_DETAIL[plannerAction.type as keyof typeof REVIEW_DETAIL];
+  const planner = detail ? actionToPlannerDraft(plannerAction)[detail] as Record<string, unknown> | undefined : undefined;
+  const reviewer = detail && reading?.length === 1 ? reading[0][detail] as Record<string, unknown> | undefined : undefined;
+  return {
+    verdict,
+    outcome,
+    fieldChecks: auditSafe(field_checks ?? compareFields(planner, reviewer)) as FieldCheck[],
+    reviewerReading: auditSafe(reading ?? null),
+    details: auditSafe(details),
+  };
+}
+
 export function createChatHandler(options: HandlerOptions = {}) {
   const fetchProvider = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const apiKey = options.apiKey ?? (() => process.env.NANOGPT_API_KEY);
   const appOrigin = options.appOrigin ?? (() => process.env.APP_ORIGIN);
   const authenticate = options.authenticate ?? authenticateRequest;
+  const auditStore = () => options.audit ?? defaultConversationAuditStore();
   let windowStart = now();
   let requests = 0;
   let active = 0;
@@ -844,6 +893,18 @@ export function createChatHandler(options: HandlerOptions = {}) {
     const tracedId = getSessionId(request);
     const sessionId = tracedId === 'anonymous' ? auth.userId : tracedId;
     const lastUserMessage = input.messages.at(-1)!;
+    const userId = auth.userId;
+    // ── Conversation audit trail ──
+    // Critical actions and blocked inputs are saved with the raw text (or
+    // transcript), redacted.  A failed write only logs a warning.
+    const rawText = redactSensitive(lastUserMessage.content, 2000);
+    const inputMode = input.inputMode ?? 'text';
+    const auditEntry = () => ({ auditId: newAuditId(), timestamp: new Date(now()).toISOString(), sessionId, userId, inputMode, rawText });
+    const auditBlocked = async (fields: Pick<BlockedInputAudit, 'layer' | 'reason' | 'patterns' | 'reply'>) => {
+      const entry: BlockedInputAudit = { ...auditEntry(), kind: 'blocked_input', ...fields };
+      await recordConversationAudit(auditStore(), entry);
+      return entry.auditId;
+    };
 
     // ── Layer 1: Input sanitization ──
     // Sanitise the latest user message before it reaches the planner LLM.
@@ -858,9 +919,13 @@ export function createChatHandler(options: HandlerOptions = {}) {
         sessionId,
         sanitizeResult.patterns,
       );
+      const auditId = await auditBlocked({
+        layer: 'input_sanitization', reason: sanitizeResult.reason, reply: OUT_OF_SCOPE_MESSAGE,
+        ...(sanitizeResult.patterns?.length ? { patterns: sanitizeResult.patterns } : {}),
+      });
       // Route flagged input to out_of_scope with a fixed refusal.
       // Never return LLM-generated text for flagged input.
-      return json({ reply: OUT_OF_SCOPE_MESSAGE, category: 'flagged' });
+      return json({ reply: OUT_OF_SCOPE_MESSAGE, category: 'flagged', auditId });
     }
     // Replace the raw user message with the sanitised version.
     lastUserMessage.content = sanitizeResult.sanitized;
@@ -886,7 +951,9 @@ export function createChatHandler(options: HandlerOptions = {}) {
         sanitizeResult.sanitized,
         sessionId,
       );
-      return json({ reply: scope.message ?? OUT_OF_SCOPE_MESSAGE, category: scope.category });
+      const reply = scope.message ?? OUT_OF_SCOPE_MESSAGE;
+      const auditId = await auditBlocked({ layer: 'scope_enforcement', reason: `category:${scope.category}`, reply });
+      return json({ reply, category: scope.category, auditId });
     }
 
     const directReply = resolveChatCommand(input.messages.at(-1)!.content, input);
@@ -947,8 +1014,26 @@ export function createChatHandler(options: HandlerOptions = {}) {
         return json({ error: 'The AI service could not respond. Please try again shortly.' }, 502);
       }
       const callContext = { clock: now, quoteSecret: (options.quoteSecret ?? quoteSecret)() };
-      const reply = getReply(JSON.parse(result.text), input, { now: now(), quoteSecret: callContext.quoteSecret });
+      const parsed: unknown = JSON.parse(result.text);
+      const reply = getReply(parsed, input, { now: now(), quoteSecret: callContext.quoteSecret });
+      // Every critical tool call is audited, including drafts that fail the checks below.
+      const plannerCall = plannerToolCall(parsed);
+      const auditCritical = plannerCall && CRITICAL_TOOLS.has(plannerCall.tool)
+        ? async (fields: Pick<CriticalActionAudit, 'result' | 'reply' | 'validator'> & { finalDraft: AgentAction | null }) => {
+          const entry: CriticalActionAudit = {
+            ...auditEntry(), kind: 'critical_action',
+            plannerDraft: auditSafe(plannerCall) as CriticalActionAudit['plannerDraft'],
+            validator: fields.validator,
+            finalDraft: auditSafe(fields.finalDraft),
+            result: fields.result,
+            reply: redactSensitive(toPlainText(fields.reply), 2000),
+          };
+          await recordConversationAudit(auditStore(), entry);
+          return entry.auditId;
+        }
+        : null;
       if (!reply) {
+        await auditCritical?.({ result: 'invalid_planner_output', reply: '', validator: null, finalDraft: null });
         // Layer 3 output validation rejected the LLM output — fail closed.
         logSecurityEvent('output_validation', 'invalid_tool_call_or_reply', sanitizeResult.sanitized, sessionId);
         return json({ error: 'The AI service did not finish a valid reply or action. Please try again.' }, 502);
@@ -957,7 +1042,8 @@ export function createChatHandler(options: HandlerOptions = {}) {
       // A second DeepSeek V4.1 Flash call reviews the draft and conversation.
       // Only the checked final action and its regenerated summary reach the UI.
       if (requiresValidation(classifyReplyRoute(reply)) && isCriticalAction(reply.action)) {
-        const { reviewedAction, ...validation } = await runValidator(input, reply.action, key, fetchProvider, controller.signal, today, callContext);
+        const trace: ValidatorTrace = {};
+        const { reviewedAction, ...validation } = await runValidator(input, reply.action, key, fetchProvider, controller.signal, today, { ...callContext, trace });
         logValidatorEvent(VALIDATOR_LOG_EVENT[validation.outcome], {
           sessionId,
           intentType: reply.action.type,
@@ -968,14 +1054,30 @@ export function createChatHandler(options: HandlerOptions = {}) {
             ? { mismatchedFields: validation.field_checks?.filter(c => !c.match).map(c => c.field) ?? [] }
             : {}),
         });
+        const validatorEntry = validatorAudit(validation, reply.action, trace.reading);
+        const audit = auditCritical ?? (async () => undefined);
         if (validation.verdict !== 'pass' || !reviewedAction) {
-          return json({ reply: validationReply(validation), validation });
+          const refused = validationReply(validation);
+          const auditId = await audit({ result: 'refused', reply: refused, validator: validatorEntry, finalDraft: null });
+          return json({ reply: refused, validation, auditId });
         }
-        controller.signal.throwIfAborted();
+        if (controller.signal.aborted) {
+          await audit({ result: 'timed_out', reply: '', validator: validatorEntry, finalDraft: reviewedAction });
+          controller.signal.throwIfAborted();
+        }
         if (reviewedAction.type === 'prepare_card_change' && input.frozen === reviewedAction.frozen) {
-          return json({ reply: `Your demo card is already ${reviewedAction.frozen ? 'frozen' : 'active'}.`, validation });
+          const already = `Your demo card is already ${reviewedAction.frozen ? 'frozen' : 'active'}.`;
+          const auditId = await audit({ result: 'already_applied', reply: already, validator: validatorEntry, finalDraft: reviewedAction });
+          return json({ reply: already, validation, auditId });
         }
-        return json({ ...actionReply(reviewedAction), validation });
+        const draft = actionReply(reviewedAction);
+        const auditId = await audit({ result: 'awaiting_approval', reply: draft.reply, validator: validatorEntry, finalDraft: reviewedAction });
+        return json({ ...draft, validation, auditId });
+      }
+      if (auditCritical) {
+        // A critical tool call whose draft failed the app's own checks: no draft is offered.
+        const auditId = await auditCritical({ result: 'rejected_by_checks', reply: reply.reply, validator: null, finalDraft: null });
+        return json({ ...reply, auditId });
       }
 
       return json(reply);

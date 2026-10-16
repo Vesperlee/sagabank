@@ -12,6 +12,7 @@
  *   dcta:rc:<receiptId>               receipt                    TTL = 60 s
  *   dcta:rc-used:<receiptId>          "consumed" marker          TTL = 10 min
  *   dcta:audit                        audit list, newest first   capped (1000)
+ *   dcta:conversation-audit           chat audit trail (conversationAudit.ts), newest first, capped (1000)
  *
  * Single use is atomic: consuming uses GETDEL, a single Redis command that
  * returns the value and deletes it, so two concurrent requests cannot both

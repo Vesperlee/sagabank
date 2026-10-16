@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -6,11 +6,12 @@ import { useBank, useLedger } from '../context/BankContext';
 import { formatMoney, RECURRENCE_LABELS } from '../lib/banking';
 import { formatFxRate, formatShares, sgdCentsForShares, usdCentsForShares } from '../lib/market';
 import type { ActionResult } from '../lib/approval';
+import { reportApprovalDecision, type ApprovalDecision, type ApprovalStatus } from '../lib/conversationAuditClient';
 import BiometricChallengeModal from './BiometricChallengeModal';
 import type { BiometricAuthResult } from '../context/BiometricContext';
 
 /** Mounted by BankApp outside the chat so chat text can never approve an action. */
-export default function ActionApprovalModal({ onClose }: { onClose: () => void }) {
+export default function ActionApprovalModal({ onClose, audit }: { onClose: () => void; audit?: { approvalId: string; auditId: string } | null }) {
   const bank = useBank();
   const ledger = useLedger();
   const { height, width } = useWindowDimensions();
@@ -25,6 +26,24 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
   const result = localResult ?? (bank.lastActionResult?.id === request?.id ? bank.lastActionResult : null);
   const expired = !!request && now >= request.expiresAt;
   const canApprove = !!request && !result && !expired && bank.pendingAction?.id === request.id;
+  // Audit trail: report this request's decision once.  Never awaited; approval does not depend on it.
+  const auditId = audit && audit.approvalId === request?.id ? audit.auditId : undefined;
+  const reported = useRef(false);
+  const reportDecision = useCallback((decision: ApprovalDecision, status: ApprovalStatus) => {
+    if (reported.current) return;
+    reported.current = true;
+    reportApprovalDecision(auditId, decision, status);
+  }, [auditId]);
+  const reject = (id: string) => {
+    const rejected = bank.rejectAction(id);
+    if (rejected.status === 'rejected') reportDecision('rejected', 'rejected');
+    return rejected;
+  };
+
+  useEffect(() => {
+    // Ran out of time before a decision (an approval that expires is reported with the approval).
+    if (!localResult && result?.status === 'expired') reportDecision('expired', 'expired');
+  }, [localResult, result, reportDecision]);
 
   useEffect(() => {
     if (!request || result) return;
@@ -33,7 +52,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
   }, [request, result]);
 
   const close = () => {
-    if (request && bank.pendingAction?.id === request.id) bank.rejectAction(request.id);
+    if (request && bank.pendingAction?.id === request.id) reject(request.id);
     onClose();
   };
   const title = result?.status === 'completed' ? 'Action completed'
@@ -146,7 +165,7 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
                   <Pressable disabled={!canApprove} accessibilityRole="button" accessibilityState={{ disabled: !canApprove }} onPress={() => { setBioError(null); setBioPendingApprove(true); setBioVisible(true); }} style={[styles.primary, !canApprove && styles.disabled]}>
                     <Ionicons name="scan-outline" size={19} color="#ffffff" /><Text style={styles.primaryText}>{transfer ? 'Verify Face ID & approve' : 'Verify Face ID & approve'}</Text>
                   </Pressable>
-                  <Pressable onPress={() => setLocalResult(bank.rejectAction(request.id))} accessibilityRole="button" style={styles.secondary}><Text style={styles.secondaryText}>Reject request</Text></Pressable>
+                  <Pressable onPress={() => setLocalResult(reject(request.id))} accessibilityRole="button" style={styles.secondary}><Text style={styles.secondaryText}>Reject request</Text></Pressable>
                 </>}
                 <Text style={styles.demoNote}>Demo experience. No real money is moved.</Text>
               </ScrollView>
@@ -165,7 +184,10 @@ export default function ActionApprovalModal({ onClose }: { onClose: () => void }
             // Gateway verified the signature over this exact request and issued a
             // receipt; the ledger redeems it before changing anything.
             setBioPendingApprove(false);
-            void ledger.approveAction(request.id, bioResult.receipt).then(setLocalResult);
+            void ledger.approveAction(request.id, bioResult.receipt).then(approved => {
+              setLocalResult(approved);
+              reportDecision('approved', approved.status === 'rejected' ? 'failed' : approved.status);
+            });
           } else {
             // Face ID failed or signature mismatch — deny the transfer.
             setBioError(bioResult.reason);

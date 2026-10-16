@@ -6,6 +6,7 @@
 // Handlers below share one process-wide gateway: force the in-memory stores.
 process.env.BIOMETRIC_STORE = 'local';
 
+import { MemoryConversationAuditStore } from '../src/server/conversationAudit';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthGateway, seedDemoUser } from '../src/server/auth/gateway';
@@ -162,7 +163,7 @@ test('biometric gateway routes refuse anonymous callers and requests for another
 
 test('chat refuses anonymous callers before calling the AI provider', async () => {
   let calls = 0;
-  const handler = createChatHandler({ apiKey: () => 'test-key', appOrigin: () => undefined, fetch: async () => { calls += 1; return new Response('{}'); } });
+  const handler = createChatHandler({ audit: new MemoryConversationAuditStore(), apiKey: () => 'test-key', appOrigin: () => undefined, fetch: async () => { calls += 1; return new Response('{}'); } });
   const res = await handler(post('/api/chat', { messages: [{ role: 'user', content: 'What is my balance?' }], balanceCents: 100 }));
   assert.equal(res.status, 401);
   assert.equal(calls, 0);

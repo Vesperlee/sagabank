@@ -80,6 +80,7 @@ What each source file is for. Most files also have a header comment with more de
 | File | Purpose |
 |---|---|
 | `chat.ts` | `/api/chat` handler: planner tools and system prompt, tool-call interpretation, validator orchestration (reviewer for transfers, recurring transfers, card changes and stock orders), rate limit |
+| `conversationAudit.ts` | Conversation audit trail for critical actions, blocked inputs and approval decisions (`dcta:conversation-audit`, or a local JSONL file), redaction, and the `/api/conversation-audit` handler |
 | `market/hours.ts` | US market hours in New York time, NYSE holidays through 2027, "closed, reopens at…" message |
 | `market/simulated.ts` | The 10 fictional companies, deterministic prices, demo USD/SGD rate, market snapshot |
 | `market/quotes.ts` | Signed quotes (`issueQuote`, `verifyQuote`) and `checkStockOrder`, used by the gateway before Face ID and at redeem |
@@ -107,6 +108,6 @@ What each source file is for. Most files also have a header comment with more de
 | Path | Purpose |
 |---|---|
 | `tests/` | Node test runner suites (`npm test`); one file per area, including architecture-boundary tests |
-| `scripts/` | `build-local-apk.ps1`, `verify-apk.ps1`, Upstash smoke test, TTS / WebSocket test scripts |
+| `scripts/` | `build-local-apk.ps1`, `verify-apk.ps1`, Upstash smoke test, `print-audit-trail.mts` (`npm run audit:trail -- <auditId>`), TTS / WebSocket test scripts |
 | `validator-service/` | Older standalone Express validator (`POST /validate`). Not used by the app |
 | `dist2/` | Stale committed web export. Not used by the build |
