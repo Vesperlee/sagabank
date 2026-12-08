@@ -273,13 +273,15 @@ test('the reviewer can re-size an order at the same signed price but cannot swit
 });
 
 test('a recurring transfer from chat passes the reviewer instead of always asking to restate (#27)', async () => {
-  const transfer = { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '', recurrence: 'monthly', nextDate: '2026-11-01' };
-  const r = await chat('Send Alex Tan $25 every month from 1 Nov', toolCall('prepare_recurring_transfer', transfer),
-    review({ intentType: 'prepare_recurring_transfer', recurringTransfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 2500, note: '', recurrence: 'monthly', nextDate: '2026-11-01' }, injectionDetected: false }),
+  // A start date 30 days ahead, so the test never falls into the past (the app refuses past start dates).
+  const nextDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const transfer = { recipient: 'Alex Tan', account: '025183746', amount: '25.00', note: '', recurrence: 'monthly', nextDate };
+  const r = await chat('Send Alex Tan $25 every month', toolCall('prepare_recurring_transfer', transfer),
+    review({ intentType: 'prepare_recurring_transfer', recurringTransfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 2500, note: '', recurrence: 'monthly', nextDate }, injectionDetected: false }),
     OPEN);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.validation.verdict, 'pass');
-  assert.deepEqual(r.body.action, { type: 'prepare_recurring_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 2500, note: '', recurrence: 'monthly', nextDate: '2026-11-01' } });
+  assert.deepEqual(r.body.action, { type: 'prepare_recurring_transfer', transfer: { recipient: 'Alex Tan', account: '025183746', amountCents: 2500, note: '', recurrence: 'monthly', nextDate } });
 });
 
 // ── Approval controller ──────────────────────────────────────────────────
